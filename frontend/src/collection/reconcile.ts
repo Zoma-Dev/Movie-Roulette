@@ -1,0 +1,113 @@
+import { normalizeTitle } from "./parser";
+import type { CollectionItem, ParsedLine } from "./types";
+
+export type IdGenerator = () => string;
+
+const defaultIdGenerator: IdGenerator = () => crypto.randomUUID();
+
+/**
+ * Вычисляет пары индексов (prevIdx, nextIdx) для наибольшей общей подпоследовательности (LCS)
+ * по нормализованному названию. Построение таблицы с конца гарантирует стабильный порядок
+ * сопоставления для дубликатов.
+ */
+function computeLcsMatches(prevKeys: readonly string[], nextKeys: readonly string[]): Array<[number, number]> {
+  const n = prevKeys.length;
+  const m = nextKeys.length;
+
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+
+  for (let i = n - 1; i >= 0; i--) {
+    const row = dp[i]!;
+    const nextRow = dp[i + 1]!;
+    for (let j = m - 1; j >= 0; j--) {
+      if (prevKeys[i] === nextKeys[j]) {
+        row[j] = (nextRow[j + 1] ?? 0) + 1;
+      } else {
+        row[j] = Math.max(nextRow[j] ?? 0, row[j + 1] ?? 0);
+      }
+    }
+  }
+
+  const matches: Array<[number, number]> = [];
+  let i = 0;
+  let j = 0;
+
+  while (i < n && j < m) {
+    if (prevKeys[i] === nextKeys[j]) {
+      matches.push([i, j]);
+      i++;
+      j++;
+    } else if ((dp[i + 1]?.[j] ?? 0) >= (dp[i]?.[j + 1] ?? 0)) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+
+  return matches;
+}
+
+export function reconcileCollection(
+  prevItems: readonly CollectionItem[],
+  parsedLines: readonly ParsedLine[],
+  generateId: IdGenerator = defaultIdGenerator,
+): CollectionItem[] {
+  const prevKeys = prevItems.map((item) => normalizeTitle(item.title));
+  const nextKeys = parsedLines.map((line) => normalizeTitle(line.title));
+
+  const lcsMatches = computeLcsMatches(prevKeys, nextKeys);
+
+  const usedPrevIndices = new Set<number>();
+  const matchedPrevByNext = new Map<number, number>();
+
+  // Проход 1: стабильные совпадения из LCS
+  for (const [prevIdx, nextIdx] of lcsMatches) {
+    usedPrevIndices.add(prevIdx);
+    matchedPrevByNext.set(nextIdx, prevIdx);
+  }
+
+  // Проход 2: сопоставление перемещённых строк по порядку появления
+  const remainingPrevByKey = new Map<string, number[]>();
+  for (let prevIdx = 0; prevIdx < prevItems.length; prevIdx++) {
+    if (usedPrevIndices.has(prevIdx)) continue;
+    const key = prevKeys[prevIdx]!;
+    const bucket = remainingPrevByKey.get(key);
+    if (bucket) {
+      bucket.push(prevIdx);
+    } else {
+      remainingPrevByKey.set(key, [prevIdx]);
+    }
+  }
+
+  for (let nextIdx = 0; nextIdx < parsedLines.length; nextIdx++) {
+    if (matchedPrevByNext.has(nextIdx)) continue;
+    const key = nextKeys[nextIdx]!;
+    const bucket = remainingPrevByKey.get(key);
+    if (bucket && bucket.length > 0) {
+      const prevIdx = bucket.shift()!;
+      usedPrevIndices.add(prevIdx);
+      matchedPrevByNext.set(nextIdx, prevIdx);
+    }
+  }
+
+  // Сборка итогового массива
+  return parsedLines.map((line, nextIdx) => {
+    const matchedPrevIdx = matchedPrevByNext.get(nextIdx);
+    if (matchedPrevIdx !== undefined) {
+      const prevItem = prevItems[matchedPrevIdx]!;
+      return {
+        ...prevItem,
+        title: line.title,
+        excluded: line.excluded,
+      };
+    }
+
+    return {
+      id: generateId(),
+      title: line.title,
+      excluded: line.excluded,
+      metadataStatus: "idle",
+      metadata: null,
+    };
+  });
+}
