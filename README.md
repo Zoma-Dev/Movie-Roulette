@@ -59,3 +59,70 @@ movie-roulette/
 │   │   └── main.py              # Приложение FastAPI + раздача dist/
 │   └── tests/                   # Тесты Pytest
 └── MovieRoulette.bat            # Скрипт запуска в Windows (в разработке)
+
+```
+
+---
+
+## 🚀 Быстрый старт (разработка)
+
+### Требования
+
+* **Node.js** 20+
+* **Python** 3.11+
+
+### 1. Frontend
+
+```cmd
+cd frontend
+npm install
+npm run dev
+
+```
+
+Приложение откроется на `http://127.0.0.1:5173/`.
+
+### 2. Backend (опционально для MVP Core)
+
+```cmd
+cd backend
+python -m venv .venv
+.venv\Scripts\activate.bat
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
+
+```
+
+Проверка работы API: `http://127.0.0.1:8765/api/health` → `{"status":"ok"}`.
+
+### 3. Production-сборка
+
+Собранный фронтенд (`frontend/dist/`) автоматически раздаётся самим FastAPI на `http://127.0.0.1:8765/`:
+
+```cmd
+cd frontend
+npm run build
+
+```
+
+---
+
+## 🧪 Тестирование
+
+**Frontend (Vitest + TypeScript):**
+
+```cmd
+cd frontend
+npm test
+npm run typecheck
+
+```
+
+**Backend (Pytest):**
+
+```cmd
+cd backend
+.venv\Scripts\activate.bat
+pytest
+
+```
