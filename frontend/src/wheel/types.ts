@@ -27,10 +27,16 @@ export interface SpinPlan {
   fullTurns: number;
 }
 
+// Only a stopped wheel may contain vacant slots. SpinPlan always has real items.
+export interface CompletedSlot {
+  slotIndex: number;
+  item: CollectionItem | null;
+}
+
 export interface CompletedSpinState {
-  segments: WheelSegment[];
+  segments: CompletedSlot[];
   winnerIndex: number;
-  winnerItem: CollectionItem;
+  winnerItem: CollectionItem | null;
   finalAngle: number;
   // undefined follows the pointer, null means the selection was deleted.
   selectedIndex?: number | null;

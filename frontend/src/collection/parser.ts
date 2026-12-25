@@ -12,13 +12,11 @@ export function parseCollectionText(text: string): ParsedLine[] {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    if (trimmed.startsWith("!")) {
-      const title = trimmed.slice(1).trim();
-      if (!title) continue;
-      result.push({ title, excluded: true });
-    } else {
-      result.push({ title: trimmed, excluded: false });
-    }
+    const excluded = trimmed.startsWith("!");
+    const rest = excluded ? trimmed.slice(1).trimStart() : trimmed;
+    const queued = rest.startsWith("#");
+    const title = queued ? rest.slice(1).trimStart() : rest;
+    if (title) result.push(queued ? { title, excluded, queued } : { title, excluded });
   }
 
   return result;
@@ -26,6 +24,6 @@ export function parseCollectionText(text: string): ParsedLine[] {
 
 export function serializeCollectionToText(items: readonly CollectionItem[]): string {
   return items
-    .map((item) => (item.excluded ? `!${item.title}` : item.title))
+    .map((item) => (item.excluded ? "!" : "") + (item.queued ? "# " : "") + item.title)
     .join("\n");
 }

@@ -26,6 +26,7 @@ export interface CollectionItem {
   id: string;
   title: string;
   excluded: boolean;
+  queued?: boolean; // Absent in MVP collections.
   metadataStatus: MetadataStatus;
   metadata?: ItemMetadata | null;
 }
@@ -33,4 +34,5 @@ export interface CollectionItem {
 export interface ParsedLine {
   title: string;
   excluded: boolean;
+  queued?: boolean; // Absent in MVP collections.
 }

@@ -90,7 +90,7 @@ describe("collection metadata", () => {
     expect(items[0]).toMatchObject({ metadataStatus: "found", metadata });
     const updated = syncSpinMetadata(spin, items);
     expect(updated.winnerItem).toEqual(items[0]);
-    expect(updated.segments.every(segment => segment.item.title === "Интерстеллар"
+    expect(updated.segments.every(segment => segment.item?.title === "Интерстеллар"
       && segment.item.metadata?.posterPath === metadata.posterPath)).toBe(true);
     expect(updated.finalAngle).toBe(spin.finalAngle);
   });
@@ -106,8 +106,8 @@ describe("collection metadata", () => {
     const metadata = { posterPath: "/i/a.jpg" };
     applyLookup([live], "film", "film", { status: "found", metadata });
     expect(live.metadata).toEqual(metadata);
-    const updated = syncSpinMetadata(restored, [live]);
-    expect(updated.segments.map(s => s.item.metadata)).toEqual([metadata, null, metadata]);
+    const updated = syncSpinMetadata(restored, [live, item("other")]);
+    expect(updated.segments.map(s => s.item?.metadata)).toEqual([metadata, null, metadata]);
     expect(updated.winnerItem).toEqual(live);
     expect(updated.finalAngle).toBe(810);
     expect(updated.winnerIndex).toBe(2);

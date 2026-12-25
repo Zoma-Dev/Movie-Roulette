@@ -10,16 +10,17 @@ function isValidSpin(value: unknown): value is CompletedSpinState {
   const { segments, winnerIndex, winnerItem, selectedIndex, finalAngle } = value as Partial<CompletedSpinState>;
   if (!Array.isArray(segments) || segments.length < 6 || segments.length > 24) return false;
   if (!segments.every((segment, index) =>
-    segment?.slotIndex === index && isValidCollectionItem(segment.item)
+    segment?.slotIndex === index && (segment.item === null || isValidCollectionItem(segment.item))
   )) return false;
 
   if (selectedIndex != null && (!Number.isInteger(selectedIndex)
-    || selectedIndex < 0 || selectedIndex >= segments.length)) return false;
+    || selectedIndex < 0 || selectedIndex >= segments.length || !segments[selectedIndex]!.item)) return false;
 
   return typeof winnerIndex === "number" && Number.isInteger(winnerIndex)
     && winnerIndex >= 0 && winnerIndex < segments.length
-    && isValidCollectionItem(winnerItem)
-    && winnerItem.id === segments[winnerIndex]!.item.id
+    && (winnerItem === null
+      ? segments[winnerIndex]!.item === null && selectedIndex !== undefined
+      : isValidCollectionItem(winnerItem) && winnerItem.id === segments[winnerIndex]!.item?.id)
     && typeof finalAngle === "number" && Number.isFinite(finalAngle)
     && getSegmentIndexAtAngle(finalAngle, segments.length) === winnerIndex;
 }
@@ -59,8 +60,8 @@ export function stripDeletedItemMetadata(
   state: CompletedSpinState,
   deletedId: string,
 ): CompletedSpinState {
-  const strip = (item: CollectionItem): CollectionItem =>
-    item.id === deletedId ? { ...item, metadata: null, metadataStatus: "idle" } : item;
+  const strip = (item: CollectionItem | null): CollectionItem | null =>
+    item?.id === deletedId ? { ...item, metadata: null, metadataStatus: "idle" } : item;
 
   return {
     ...state,

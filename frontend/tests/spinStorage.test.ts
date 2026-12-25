@@ -60,7 +60,7 @@ describe("spinStorage", () => {
     state.segments[3]!.slotIndex = 2;
     expect(restore(state)).toBeNull();
     state.segments[3]!.slotIndex = 3;
-    state.segments[3]!.item.title = "";
+    state.segments[3]!.item!.title = "";
     expect(restore(state)).toBeNull();
   });
 
@@ -104,7 +104,7 @@ describe("spinStorage", () => {
 describe("stripDeletedItemMetadata", () => {
   it("cleans every matching slot and the winner without mutating the original", () => {
     const state = spin();
-    state.winnerItem.excluded = true;
+    state.winnerItem!.excluded = true;
     const original = structuredClone(state);
     const result = stripDeletedItemMetadata(state, "winner");
     const cleaned = { ...original.winnerItem, metadata: null, metadataStatus: "idle" };
@@ -125,4 +125,14 @@ describe("stripDeletedItemMetadata", () => {
     expect(result.segments[0]!.item).toMatchObject({ metadata: null, metadataStatus: "idle" });
     expect(stripDeletedItemMetadata(state, "unknown")).toEqual(state);
   });
+});
+
+it("round-trips an empty pointer slot and rejects a manual selection of a vacant slot", () => {
+  const state = spin();
+  state.segments[1]!.item = null;
+  state.winnerItem = null;
+  state.selectedIndex = 0;
+  expect(restore(state)).toEqual(state);
+  expect(restore({ ...state, selectedIndex: 1 })).toBeNull();
+  expect(restore({ ...state, winnerItem: spin().winnerItem })).toBeNull();
 });

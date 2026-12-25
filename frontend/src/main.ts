@@ -1,5 +1,5 @@
 import "./styles/main.css";
-import { deleteItem, setItemExcluded, type CollectionItem } from "./collection";
+import { deleteItem, nextQueuedItem, promoteQueuedItem, setItemExcluded, type CollectionItem } from "./collection";
 import { applyLookup, persistentItem, prepareMetadata, syncSpinMetadata } from "./metadata/collectionMetadata";
 import { createMetadataQueue } from "./metadata/metadataQueue";
 import { loadCollection, saveCollection } from "./storage/collectionStorage";
@@ -7,12 +7,10 @@ import { loadSettings, saveSettings } from "./storage/settingsStorage";
 import {
   loadLastCompletedSpin,
   saveLastCompletedSpin,
-  clearLastCompletedSpin,
 } from "./storage/spinStorage";
 import { createCollectionEditor } from "./ui/collectionEditor";
 import { createResultCard } from "./ui/resultCard";
 import { createSettingsPanel } from "./ui/settingsPanel";
-import { buildWheelSegments, getSegmentIndexAtAngle } from "./wheel";
 import { createWheelView } from "./ui/wheelView";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -26,6 +24,16 @@ app.innerHTML = `
     <span role="status">HDRezka временно недоступна. Рулетка работает локально.</span>
     <button type="button" aria-label="Закрыть уведомление">×</button>
   </aside>
+  <dialog class="queue-dialog" aria-labelledby="queue-question" aria-describedby="queue-title">
+    <form method="dialog">
+      <h2 id="queue-question">Добавить следующий фильм из очереди?</h2>
+      <p id="queue-title"></p>
+      <div>
+        <button class="card-action-btn" value="yes">Да</button>
+        <button class="card-action-btn" value="no" autofocus>Нет</button>
+      </div>
+    </form>
+  </dialog>
   <main class="layout">
     <section class="panel" id="result-panel"></section>
     <section class="panel" id="wheel-panel"></section>
@@ -80,7 +88,7 @@ const queue = createMetadataQueue({
     if (!item) return;
     saveCollection(items.map(persistentItem));
     if (result.status === "error") showSourceNotice();
-    if (lastCompletedSpin?.segments.some(segment => segment.item.id === id)) {
+    if (lastCompletedSpin?.segments.some(segment => segment.item?.id === id)) {
       syncWheel(items, item);
       if (selectedItemId() === id) syncWinner(items);
     }
@@ -107,6 +115,22 @@ const settingsPanel = createSettingsPanel({
   },
 });
 
+function offerNextItem(): void {
+  const next = nextQueuedItem(collectionEditor.getItems());
+  if (!next) return;
+  const dialog = app!.querySelector<HTMLDialogElement>(".queue-dialog")!;
+  dialog.querySelector("#queue-title")!.textContent = next.title;
+  dialog.returnValue = "";
+  dialog.addEventListener("close", () => {
+    if (dialog.returnValue !== "yes") return;
+    const items = collectionEditor.getItems();
+    if (nextQueuedItem(items)?.id === next.id) {
+      collectionEditor.setItems(promoteQueuedItem(items, next.id));
+    }
+  }, { once: true });
+  dialog.showModal();
+}
+
 const resultCard = createResultCard({
   container: resultPanel,
   getHdrezkaDomain: () => settingsPanel.getSettings().hdrezkaDomain,
@@ -115,15 +139,16 @@ const resultCard = createResultCard({
     collectionEditor.setItems(updated);
   },
   onDelete: (id) => {
-    const updated = deleteItem(collectionEditor.getItems(), id);
-    collectionEditor.setItems(updated);
+    if (id !== selectedItemId()) return;
+    collectionEditor.setItems(deleteItem(collectionEditor.getItems(), id));
+    offerNextItem();
   },
 });
 
 function selectedItemId(): string | undefined {
   if (!lastCompletedSpin) return;
   const { segments, selectedIndex = lastCompletedSpin.winnerIndex } = lastCompletedSpin;
-  return selectedIndex === null ? undefined : segments[selectedIndex]?.item.id;
+  return selectedIndex === null ? undefined : segments[selectedIndex]?.item?.id;
 }
 
 function syncWinner(items: readonly CollectionItem[]): void {
@@ -140,32 +165,13 @@ function syncWheel(items: readonly CollectionItem[], posterUpdate?: CollectionIt
   else wheelView.renderCompletedState(lastCompletedSpin);
 }
 
-function rebuildAfterRemoval(items: readonly CollectionItem[]): void {
-  const previous = lastCompletedSpin;
-  const segments = buildWheelSegments(items.map(persistentItem), settingsPanel.getSettings().segmentCount);
-  if (!segments.length) {
-    lastCompletedSpin = null;
-    clearLastCompletedSpin();
-  } else {
-    const finalAngle = previous?.finalAngle ?? 0;
-    const winnerIndex = getSegmentIndexAtAngle(finalAngle, segments.length);
-    // Keep an unaffected selection even when the random sample omits it.
-    const selectedId = selectedItemId();
-    const selected = items.find(item => item.id === selectedId && !item.excluded);
-    let selectedIndex: number | null = null;
-    if (selected) {
-      selectedIndex = segments.findIndex(segment => segment.item.id === selected.id);
-      if (selectedIndex === -1) {
-        selectedIndex = winnerIndex;
-        segments[selectedIndex]!.item = persistentItem(selected);
-      }
-    }
-    lastCompletedSpin = {
-      segments, finalAngle, winnerIndex, winnerItem: segments[winnerIndex]!.item, selectedIndex,
-    };
-    saveLastCompletedSpin(lastCompletedSpin);
-  }
-  wheelView.renderCompletedState(lastCompletedSpin);
+// Only coalesce rapid title edits. Structural changes and card actions save immediately.
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function flushEdits(): void {
+  if (saveTimer === undefined) return;
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  saveCollection(collectionEditor.getItems().map(persistentItem));
 }
 
 const collectionEditor = createCollectionEditor({
@@ -180,16 +186,22 @@ const collectionEditor = createCollectionEditor({
     for (const id of removedIds) queue.cancel(id);
     for (const item of renamed) queue.cancel(item.id);
     scheduleMissingMetadata(items, "edit");
+    const typing = renamed.length === 1 && !removedIds.length && nextTitles.size === previousTitles.size;
     previousTitles = nextTitles;
-    saveCollection(items.map(persistentItem));
-    if (removedIds.length) {
-      rebuildAfterRemoval(items);
-    } else if (lastCompletedSpin && renamed.length) {
+    if (!typing || saveTimer === undefined) saveCollection(items.map(persistentItem));
+    clearTimeout(saveTimer);
+    saveTimer = typing ? setTimeout(flushEdits, 250) : undefined;
+    const queuedIds = new Set(items.filter(item => item.queued).map(item => item.id));
+    if (lastCompletedSpin && (removedIds.length || renamed.length ||
+      lastCompletedSpin.segments.some(({ item }) => item && queuedIds.has(item.id)))) {
       syncWheel(items);
     }
     syncWinner(items);
   },
 });
+
+collectionPanel.addEventListener("focusout", flushEdits);
+window.addEventListener("pagehide", flushEdits);
 
 const wheelView = createWheelView({
   container: wheelPanel,
@@ -197,7 +209,7 @@ const wheelView = createWheelView({
   getSettings: settingsPanel.getSettings,
   getHdrezkaDomain: () => currentHdrezkaDomain,
   onSegmentSelect: selectedIndex => {
-    if (!lastCompletedSpin) return;
+    if (!lastCompletedSpin?.segments[selectedIndex]?.item) return;
     lastCompletedSpin = { ...lastCompletedSpin, selectedIndex };
     saveLastCompletedSpin(lastCompletedSpin);
     syncWinner(collectionEditor.getItems());
@@ -220,11 +232,6 @@ const wheelView = createWheelView({
 
 scheduleMissingMetadata(initialItems, "startup");
 if (lastCompletedSpin) {
-  // Older saves kept deleted entries in the wheel after stripping their metadata.
-  if (lastCompletedSpin.segments.some(({ item }) => !previousTitles.has(item.id))) {
-    rebuildAfterRemoval(initialItems);
-  } else {
-    syncWheel(initialItems);
-  }
+  syncWheel(initialItems);
   syncWinner(initialItems);
 }

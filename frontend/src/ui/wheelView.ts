@@ -1,4 +1,4 @@
-import type { CollectionItem } from "../collection";
+import { getAvailableItems, type CollectionItem } from "../collection";
 import { posterUrl } from "../metadata/collectionMetadata";
 import {
   buildWheelSegments,
@@ -8,7 +8,7 @@ import {
   planSpin,
   type CompletedSpinState,
   type SpinPlan,
-  type WheelSegment,
+  type CompletedSlot,
   type WheelSettings,
 } from "../wheel";
 
@@ -194,7 +194,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
     setRotorAngle(0);
   }
 
-  function renderSegments(segments: readonly WheelSegment[], highlightIndex: number | null = null): void {
+  function renderSegments(segments: readonly CompletedSlot[], highlightIndex: number | null = null): void {
     labels.length = 0;
     posterSlots.length = 0;
     defsEl!.innerHTML = "";
@@ -214,6 +214,13 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
       const startDeg = index * step;
       const endDeg = (index + 1) * step;
       const pathD = createWedgePath(startDeg, endDeg);
+      if (!segment.item) {
+        rotorEl!.appendChild(svgEl("path", {
+          d: pathD, fill: "#181d27", stroke: "#111318", "stroke-width": 2,
+          "pointer-events": "none", "aria-hidden": "true",
+        }));
+        return;
+      }
       const clipId = `wheel-seg-clip-${index}`;
 
       const clipPath = svgEl("clipPath", { id: clipId });
@@ -283,7 +290,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
       return;
     }
 
-    const availableCount = getItems().filter((item) => !item.excluded).length;
+    const availableCount = getAvailableItems(getItems()).length;
     spinBtn!.disabled = availableCount === 0;
   }
 

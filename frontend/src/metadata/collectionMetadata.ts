@@ -47,13 +47,14 @@ export function syncSpinMetadata(
   spin: CompletedSpinState, items: readonly CollectionItem[],
 ): CompletedSpinState {
   const byId = new Map(items.map(item => [item.id, item]));
-  function sync(snapshot: CollectionItem): CollectionItem {
-    const current = byId.get(snapshot.id);
-    return current ? { ...persistentItem(current) } : snapshot;
-  }
+  const segments = spin.segments.map(({ slotIndex, item }) => {
+    const current = item && byId.get(item.id);
+    return { slotIndex, item: current && !current.queued ? { ...persistentItem(current) } : null };
+  });
+  const selected = spin.selectedIndex === undefined ? spin.winnerIndex : spin.selectedIndex;
   return {
-    ...spin,
-    segments: spin.segments.map(segment => ({ ...segment, item: sync(segment.item) })),
-    winnerItem: sync(spin.winnerItem),
+    ...spin, segments,
+    winnerItem: segments[spin.winnerIndex]!.item,
+    selectedIndex: selected !== null && segments[selected]?.item ? spin.selectedIndex : null,
   };
 }

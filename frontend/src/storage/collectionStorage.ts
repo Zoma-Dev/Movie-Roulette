@@ -25,6 +25,7 @@ export function isValidCollectionItem(value: unknown): value is CollectionItem {
     item["id"].length > 0 &&
     typeof item["title"] === "string" &&
     item["title"].trim().length > 0 &&
+    (item["queued"] === undefined || typeof item["queued"] === "boolean") &&
     typeof item["excluded"] === "boolean" &&
     typeof item["metadataStatus"] === "string" &&
     VALID_STATUSES.has(item["metadataStatus"]) &&

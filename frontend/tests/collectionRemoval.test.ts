@@ -14,6 +14,14 @@ vi.mock("../src/ui/settingsPanel", () => ({
 // Small DOM surface for the real editor, result card and SVG wheel in Node.
 class ElementStub extends EventTarget {
   value = "";
+  textContent = "";
+  returnValue = "";
+  showModal = vi.fn();
+  focus() {}
+  setSelectionRange() {}
+  setRangeText(value: string, start: number, end: number) {
+    this.value = this.value.slice(0, start) + value + this.value.slice(end);
+  }
   style = {};
   children: ElementStub[] = [];
   attrs = new Map<string, string>();
@@ -39,7 +47,7 @@ async function mount(stale = false, initial?: CollectionItem[]) {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ status: "not_found" })));
   for (const selector of [
-    "#app", ".source-notice", "button", "#collection-panel", "#collection-textarea",
+    ".queue-dialog", "#queue-title", "#card-toggle-exclude", "#app", ".source-notice", "button", "#collection-panel", "#collection-textarea",
     "#collection-stats", "#settings-panel", "#result-panel", "#card-delete",
     "#wheel-panel", "#wheel-svg", "#wheel-defs", "#wheel-rotor", "#spin-btn",
   ]) nodes.set(selector, new ElementStub());
@@ -47,7 +55,7 @@ async function mount(stale = false, initial?: CollectionItem[]) {
   let finish!: FrameRequestCallback;
   vi.stubGlobal("document", { querySelector: node, createElementNS: () => new ElementStub() });
   vi.stubGlobal("window", {
-    localStorage: storage, confirm: () => true,
+    addEventListener: vi.fn(), localStorage: storage, confirm: () => true,
     requestAnimationFrame: (frame: FrameRequestCallback) => { finish = frame; return 1; },
   });
   const a = item("Dune"), b = item("Matrix"), excluded = item("Alien", true);
@@ -71,10 +79,12 @@ afterEach(() => {
   vi.resetModules();
 });
 
-function expectOnlyMatrix() {
+function expectOnlyMatrix(vacancies = true) {
   const controls = node("#wheel-rotor").children.at(-1)!;
-  expect(controls.children.map(path => path.attrs.get("aria-label"))).toEqual(Array(6).fill("Matrix"));
-  expect(loadLastCompletedSpin()?.segments.map(s => s.item.id)).toEqual(Array(6).fill("Matrix"));
+  expect(controls.children.map(path => path.attrs.get("aria-label"))).toEqual(Array(vacancies ? 3 : 6).fill("Matrix"));
+  expect(loadLastCompletedSpin()?.segments.map(s => s.item?.id ?? null)).toEqual(
+    vacancies ? [null, "Matrix", null, "Matrix", null, "Matrix"] : Array(6).fill("Matrix"),
+  );
   expect(window.localStorage.getItem("movie-roulette:last-spin:v1")).not.toContain("Dune");
 }
 
@@ -99,17 +109,19 @@ it.each(["textarea", "delete button", "stale snapshot"])("removes all stale slot
   expect(loadLastCompletedSpin()?.selectedIndex).toBeNull();
   expectOnlyMatrix();
   spin();
-  expectOnlyMatrix();
+  expectOnlyMatrix(false);
   expect(card.innerHTML).toContain("Matrix");
 });
 
-it("clears the wheel and saved spin when only excluded items remain", async () => {
+it("keeps all slots empty when only excluded items remain", async () => {
   await mount();
   const editor = node("#collection-textarea");
   editor.value = "!Alien";
   editor.dispatchEvent(new Event("input"));
-  expect(loadLastCompletedSpin()).toBeNull();
-  expect(node("#wheel-rotor").children).toHaveLength(1);
+  const state = loadLastCompletedSpin()!;
+  expect(state.winnerItem).toBeNull();
+  expect(state.segments.every(s => s.item === null)).toBe(true);
+  expect(node("#wheel-rotor").children.at(-1)!.children).toHaveLength(0);
   expect(node("#result-panel").innerHTML).toContain("result-empty");
 });
 
@@ -122,7 +134,7 @@ it("keeps a manual selection when the original winner is removed", async () => {
   editor.dispatchEvent(new Event("input"));
   expectOnlyMatrix();
   expect(node("#result-panel").innerHTML).toContain("Matrix");
-  expect(loadLastCompletedSpin()?.selectedIndex).toBe(0);
+  expect(loadLastCompletedSpin()?.selectedIndex).toBe(1);
 });
 
 const metadata = {
@@ -142,7 +154,7 @@ function expectSynced(id: string) {
   expect(entry).toMatchObject({ title: "New", metadataStatus: "found", metadata });
   const spin = loadLastCompletedSpin()!;
   expect(spin.winnerItem).toEqual(entry);
-  expect(spin.segments.every(s => s.item.id === id && s.item.metadata?.year === 2024)).toBe(true);
+  expect(spin.segments.every(s => s.item?.id === id && s.item.metadata?.year === 2024)).toBe(true);
   const card = node("#result-panel").innerHTML;
   for (const value of ["New", "Фильм", "2024", "9.1", "8.2", "7.3", metadata.hdrezkaPath,
     encodeURIComponent(metadata.posterPath), ...Object.values(metadata.links)]) {
@@ -193,7 +205,7 @@ it("resets a selected entry and aborts intermediate lookups while rewriting", as
   vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { late = resolve; }));
   input("Ne");
   expect(loadCollection()[0]).toMatchObject({ id, metadataStatus: "idle" });
-  expect(loadLastCompletedSpin()!.segments.every(s => s.item.title === "Ne" && !s.item.metadata)).toBe(true);
+  expect(loadLastCompletedSpin()!.segments.every(s => s.item?.title === "Ne" && !s.item.metadata)).toBe(true);
   expect(node("#result-panel").innerHTML).not.toContain("2001");
   expect(node("#result-panel").innerHTML).not.toContain("old.jpg");
   expect(node("#wheel-rotor").children.at(-1)!.children.every(
@@ -214,15 +226,16 @@ it("keeps the edited row's id as typing passes through a duplicate title", async
   await mount(false, [{ ...item("Dune"), metadataStatus: "found", metadata }, item("Matrix")]);
   input("Matrix\nMatrix");
   expect(loadCollection()[0]!.metadata).toBeUndefined();
-  expect(loadLastCompletedSpin()!.winnerItem.id).toBe("Dune");
+  expect(loadLastCompletedSpin()!.winnerItem?.id).toBe("Dune");
   expect(node("#result-panel").innerHTML).toContain(">Matrix</h3>");
   input("Matrix 2\nMatrix");
+  await vi.advanceTimersByTimeAsync(250);
   expect(loadCollection().map(i => i.id)).toEqual(["Dune", "Matrix"]);
 });
 
 it("repairs a stale stored spin from the collection on startup", async () => {
   await mount(false, [{ ...item("Dune"), metadataStatus: "found", metadata }, item("Matrix")]);
-  expect(loadLastCompletedSpin()!.winnerItem.metadata).toEqual(metadata);
+  expect(loadLastCompletedSpin()!.winnerItem?.metadata).toEqual(metadata);
 });
 
 it("updates a manually selected non-winner without changing the original winner", async () => {
@@ -233,17 +246,134 @@ it("updates a manually selected non-winner without changing the original winner"
   });
   input("A\nB");
   spin();
-  const winner = loadLastCompletedSpin()!.winnerItem;
+  const winner = loadLastCompletedSpin()!.winnerItem!;
   const other = winner.title === "A" ? "B" : "A";
   const controls = node("#wheel-rotor").children.at(-1)!;
   const target = controls.children.find(path => path.attrs.get("aria-label") === other)!;
   target.dispatchEvent(new Event("click"));
   await vi.advanceTimersByTimeAsync(500);
   const updated = loadLastCompletedSpin()!;
-  expect(updated.winnerItem.id).toBe(winner.id);
-  expect(updated.segments[updated.selectedIndex!]!.item.title).toBe(other);
+  expect(updated.winnerItem?.id).toBe(winner.id);
+  expect(updated.segments[updated.selectedIndex!]!.item?.title).toBe(other);
   expect(node("#result-panel").innerHTML).toContain(">" + other + "</h3>");
   expect(node("#result-panel").innerHTML).toContain(other === "A" ? "1999" : "2024");
   controls.children[updated.winnerIndex]!.dispatchEvent(new Event("click"));
   expect(node("#result-panel").innerHTML).toContain(winner.title === "A" ? "1999" : "2024");
+});
+
+function answer(value: string) {
+  const dialog = node(".queue-dialog");
+  dialog.returnValue = value;
+  dialog.dispatchEvent(new Event("close"));
+}
+
+const queued = (id: string, excluded = false): CollectionItem => ({
+  ...item(id, excluded), queued: true, title: "Next", metadata, metadataStatus: "found",
+});
+
+it.each(["winner", "manual", "excluded"])("offers exactly once for a deleted %s", async mode => {
+  const spin = await mount(false, [item("Dune"), item("Matrix"), queued("skip", true), queued("a"), queued("b")]);
+  const dialog = node(".queue-dialog");
+  expect(node("#collection-stats").textContent).toBe("В пуле: 2 · В очереди: 2 · Исключено: 1");
+  if (mode === "manual") {
+    node("#wheel-rotor").children.at(-1)!.children[1]!.dispatchEvent(new Event("click"));
+  }
+  if (mode === "excluded") node("#card-toggle-exclude").dispatchEvent(new Event("click"));
+  expect(dialog.showModal).not.toHaveBeenCalled();
+  node("#card-delete").dispatchEvent(new Event("click"));
+  expect(dialog.showModal).toHaveBeenCalledOnce();
+  expect(node("#queue-title").textContent).toBe("Next");
+  const remaining = mode === "manual" ? "Dune" : "Matrix";
+  const slots = loadLastCompletedSpin()!;
+  expect(slots.finalAngle).toBe(330);
+  expect(slots.segments.map(s => s.item?.id ?? null)).toEqual(mode === "manual"
+    ? ["Dune", null, "Dune", null, "Dune", null] : [null, "Matrix", null, "Matrix", null, "Matrix"]);
+  const controls = node("#wheel-rotor").children.at(-1);
+  answer("yes");
+  expect(node("#wheel-rotor").children.at(-1)).toBe(controls);
+  expect(loadLastCompletedSpin()).toEqual(slots);
+  expect(node("#collection-textarea").value).toBe(remaining + "\n!# Next\nNext\n# Next");
+  expect(loadCollection()).toEqual([item(remaining), queued("skip", true), { ...queued("a"), queued: false }, queued("b")]);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(dialog.showModal).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  spin();
+  const ids = new Set(loadLastCompletedSpin()!.segments.map(s => s.item?.id));
+  expect(ids).toEqual(new Set([remaining, "a"]));
+});
+
+it("declining keeps the same head for the next deletion", async () => {
+  await mount(false, [item("Dune"), item("Matrix"), queued("a"), queued("b")]);
+  node("#card-delete").dispatchEvent(new Event("click"));
+  answer("no");
+  expect(loadCollection()).toEqual([item("Matrix"), queued("a"), queued("b")]);
+  node("#wheel-rotor").children.at(-1)!.children[0]!.dispatchEvent(new Event("click"));
+  node("#card-delete").dispatchEvent(new Event("click"));
+  expect(node(".queue-dialog").showModal).toHaveBeenCalledTimes(2);
+  answer("yes");
+  expect(loadCollection()).toEqual([{ ...queued("a"), queued: false }, queued("b")]);
+});
+
+it.each([[], [queued("skip", true)]])("does not offer an unavailable queue %#", async (...entries) => {
+  await mount(false, [item("Dune"), item("Matrix"), ...entries]);
+  node("#card-delete").dispatchEvent(new Event("click"));
+  expect(node(".queue-dialog").showModal).not.toHaveBeenCalled();
+});
+
+it("vacates queued slots on input, leaving the offer and wheel untouched on unqueue", async () => {
+  await mount();
+  input(" #   Dune  \nMatrix\n!Alien");
+  expectOnlyMatrix();
+  expect(node("#result-panel").innerHTML).toContain("result-empty");
+  input("Dune\nMatrix\n!Alien");
+  expectOnlyMatrix();
+  input("Dune\n# New");
+  expect(node(".queue-dialog").showModal).not.toHaveBeenCalled();
+});
+
+it("prefetches queued metadata and keeps the response when promoted mid-request", async () => {
+  await mount(false, [{ ...item("Dune"), metadataStatus: "not_found" }, { ...item("Matrix"), metadataStatus: "error" }]);
+  let resolve!: (response: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  input("Dune\nMatrix\n\n   #    New    \n");
+  const id = loadCollection()[2]!.id;
+  await vi.advanceTimersByTimeAsync(500);
+  expect(String(vi.mocked(fetch).mock.calls[0]![0])).toContain("title=New&");
+  node("#card-delete").dispatchEvent(new Event("click"));
+  answer("yes");
+  expect(node("#collection-textarea").value).toBe("Matrix\n\nNew\n");
+  resolve(Response.json({ status: "found", metadata }));
+  await vi.advanceTimersByTimeAsync(600);
+  expect(loadCollection()[1]).toMatchObject({ id, queued: false, metadataStatus: "found", metadata });
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("allows promoting a queued item after a failed lookup and restores it without retry", async () => {
+  await mount(false, [{ ...item("Dune"), metadataStatus: "not_found" }, { ...item("Matrix"), metadataStatus: "not_found" }]);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ status: "error", error: "timeout" }));
+  vi.stubGlobal("sessionStorage", createMemoryStorage());
+  input("Dune\nMatrix\n# Next");
+  await vi.advanceTimersByTimeAsync(500);
+  const next = loadCollection()[2]!;
+  expect(next).toMatchObject({ queued: true, metadataStatus: "error" });
+  node("#card-delete").dispatchEvent(new Event("click"));
+  answer("yes");
+  await vi.advanceTimersByTimeAsync(500);
+  expect(loadCollection()[1]).toEqual({ ...next, queued: false });
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("cancels a queued lookup on deletion and never offers another title from textarea edits", async () => {
+  await mount(false, [item("Dune"), item("Matrix"), queued("saved")]);
+  vi.mocked(fetch).mockImplementation(async url => {
+    if (String(url).includes("title=Pending")) return new Promise<Response>(() => {});
+    return Response.json({ status: "not_found" });
+  });
+  input("Dune\nMatrix\n# Next\n# Pending");
+  await vi.advanceTimersByTimeAsync(500);
+  const pending = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("title=Pending"))!;
+  input("Matrix\n# Next");
+  expect(pending[1]!.signal!.aborted).toBe(true);
+  expect(loadCollection().map(i => i.id)).toEqual(["Matrix", "saved"]);
+  expect(node(".queue-dialog").showModal).not.toHaveBeenCalled();
 });

@@ -54,12 +54,14 @@ export function reconcileCollection(
 ): CollectionItem[] {
   function reconcileLine(line: ParsedLine, previous?: CollectionItem): CollectionItem {
     if (previous?.title === line.title) {
-      return previous.excluded === line.excluded ? previous : { ...previous, excluded: line.excluded };
+      return previous.excluded === line.excluded && !!previous.queued === !!line.queued
+        ? previous : { ...previous, excluded: line.excluded, queued: !!line.queued };
     }
     return {
       id: previous?.id ?? generateId(),
       title: line.title,
       excluded: line.excluded,
+      queued: !!line.queued,
       metadataStatus: "idle",
       metadata: undefined,
     };
@@ -78,7 +80,11 @@ export function reconcileCollection(
   const prevKeys = prevItems.map((item) => normalizeTitle(item.title));
   const nextKeys = parsedLines.map((line) => normalizeTitle(line.title));
 
-  const lcsMatches = computeLcsMatches(prevKeys, nextKeys);
+  // Prefer exact states among duplicate titles when a row is inserted or removed.
+  // The second pass still matches titles whose markers changed.
+  const key = (item: ParsedLine) =>
+    (item.excluded ? "!" : "-") + (item.queued ? "#" : "-") + normalizeTitle(item.title);
+  const lcsMatches = computeLcsMatches(prevItems.map(key), parsedLines.map(key));
 
   const usedPrevIndices = new Set<number>();
   const matchedPrevByNext = new Map<number, number>();

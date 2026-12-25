@@ -449,6 +449,45 @@ body {
   font-weight: 700;
 }
 
+.editor-header {
+  flex-wrap: wrap;
+}
+
+.queue-dialog {
+  width: min(390px, 92vw);
+  padding: 22px;
+  color: var(--card-text);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px #0008;
+}
+
+.queue-dialog::backdrop {
+  background: #070a10aa;
+}
+
+.queue-dialog h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.queue-dialog p {
+  overflow-wrap: anywhere;
+  color: var(--card-muted);
+}
+
+.queue-dialog form > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.queue-dialog button {
+  min-width: 76px;
+  padding: 8px 14px;
+}
+
 .editor-stats {
   font-size: 12px;
   font-weight: 600;

@@ -99,3 +99,25 @@ describe("collection operations", () => {
     expect(items.map((i) => i.id)).toEqual(["id-2", "id-3"]);
   });
 });
+describe("watch queue", () => {
+  it("trims markers, ignores blank entries and round-trips both states", () => {
+    const lines = parseCollectionText(" A \n ! B \n #  C \n !#   D  \n ! # E \n# \n!#\n");
+    expect(lines.map(i => [i.title, i.excluded, !!i.queued])).toEqual([
+      ["A", false, false], ["B", true, false], ["C", false, true],
+      ["D", true, true], ["E", true, true],
+    ]);
+    const entries = reconcileCollection([], lines, createSequentialIdGenerator());
+    expect(parseCollectionText(serializeCollectionToText(entries))).toEqual(lines);
+    expect(getAvailableItems(entries).map(i => i.title)).toEqual(["A"]);
+  });
+
+  it("retains duplicate IDs and metadata through marker edits and deletion", () => {
+    const generate = createSequentialIdGenerator();
+    const original = reconcileCollection([], parseCollectionText("A\nA\nA"), generate)
+      .map((item, index) => ({ ...item, metadataStatus: "found" as const, metadata: { year: 2000 + index } }));
+    const queued = reconcileCollection(original, parseCollectionText("A\n# A\n!# A"), generate);
+    const remaining = reconcileCollection(queued, parseCollectionText("A\n!# A"), generate);
+    expect(remaining.map(i => [i.id, i.metadata?.year])).toEqual([["id-1", 2000], ["id-3", 2002]]);
+    expect(remaining[1]).toMatchObject({ queued: true, excluded: true, metadataStatus: "found" });
+  });
+});
