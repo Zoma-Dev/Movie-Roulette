@@ -4,12 +4,12 @@ import { lookupHdrezka } from "../src/metadata/hdrezkaClient";
 const title = "Дюна & фильм + 1";
 const domain = "mirror.example";
 const metadata = {
-  hdrezkaPath: "/films/movie.html",
-  posterPath: "https://static.hdrezka.ac/i/test.jpeg",
+  hdrezkaPath: "/films/fiction/2259-interstellar-2014.html",
+  posterPath: "https://static.hdrezka.ac/i/2022/12/8/ud59597a66844oc32v52s.jpeg",
   year: 2014,
   mediaType: "film",
   ratings: { hdrezka: 9.49, imdb: 8.7, kinopoisk: 8.68 },
-  links: { imdb: "https://www.imdb.com/title/tt0816692/", kinopoisk: "https://kinopoisk.ru/film/258687/" },
+  links: { imdb: "https://www.imdb.com/title/tt0816692/", kinopoisk: "https://www.kinopoisk.ru/film/258687/" },
 };
 
 function lookup(body: unknown) {
@@ -27,6 +27,13 @@ describe("lookupHdrezka", () => {
       "/api/hdrezka/lookup?" + new URLSearchParams({ title, domain }),
       { method: "GET", signal: expect.any(AbortSignal) },
     );
+  });
+
+  it("accepts dots in a slug but rejects encoded parent segments", async () => {
+    const body = { status: "found", metadata: { ...metadata, hdrezkaPath: "/films/wait...html" } };
+    expect(await lookup(body)).toEqual(body);
+    expect(await lookup({ status: "found", metadata: { hdrezkaPath: "/films/%2e%2e/test" } }))
+      .toEqual({ status: "error", error: "invalid_response" });
   });
 
   it("retains a partial result and drops invalid optional values", async () => {

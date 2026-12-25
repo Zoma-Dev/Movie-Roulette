@@ -39,6 +39,7 @@ export interface WheelViewOptions {
 export interface WheelViewHandle {
   isSpinning: () => boolean;
   updateAvailability: () => void;
+  updatePosters: (item: CollectionItem) => void;
   renderCompletedState: (state: CompletedSpinState | null) => void;
 }
 
@@ -110,6 +111,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   let spinning = false;
   let currentAngle = 0;
   let rafId: number | null = null;
+  const posterSlots: { id: string; layer: SVGGElement; path: string }[] = [];
   const labels: { node: SVGTextElement; angle: number; flipped?: boolean }[] = [];
 
   function orientLabels(): void {
@@ -161,7 +163,22 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
     svgRoot!.style.transform = `rotate(${angleDeg.toFixed(4)}deg)`;
   }
 
+  function setPoster(layer: SVGGElement, path: string, item: CollectionItem): void {
+    layer.innerHTML = "";
+    const posterPath = item.metadata?.posterPath;
+    if (typeof posterPath !== "string" || !posterPath) return;
+    const image = svgEl("image", {
+      x: 0, y: 0, width: SIZE, height: SIZE, preserveAspectRatio: "xMidYMid slice",
+    });
+    image.addEventListener("error", () => {
+      if (image.parentNode === layer) layer.innerHTML = "";
+    }, { once: true });
+    image.setAttribute("href", posterUrl(posterPath, options.getHdrezkaDomain()));
+    layer.append(image, svgEl("path", { d: path, fill: "rgba(0, 0, 0, 0.62)" }));
+  }
+
   function renderEmptyWheel(): void {
+    posterSlots.length = 0;
     defsEl!.innerHTML = "";
     rotorEl!.innerHTML = "";
 
@@ -179,6 +196,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
 
   function renderSegments(segments: readonly WheelSegment[], highlightIndex: number | null = null): void {
     labels.length = 0;
+    posterSlots.length = 0;
     defsEl!.innerHTML = "";
     rotorEl!.innerHTML = "";
 
@@ -212,18 +230,10 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
         }),
       );
 
-      const posterPath = segment.item.metadata?.posterPath;
-      if (typeof posterPath === "string" && posterPath) {
-        const layer = svgEl("g", {});
-        const image = svgEl("image", {
-          x: 0, y: 0, width: SIZE, height: SIZE, preserveAspectRatio: "xMidYMid slice",
-        });
-        image.addEventListener("error", () => layer.remove(), { once: true });
-        image.setAttribute("href", posterUrl(posterPath, options.getHdrezkaDomain()));
-        layer.append(image, svgEl("path", { d: pathD, fill: "rgba(0, 0, 0, 0.62)" }));
-        group.appendChild(layer);
-      }
-
+      const layer = svgEl("g", {});
+      posterSlots.push({ id: segment.item.id, layer, path: pathD });
+      setPoster(layer, pathD, segment.item);
+      group.appendChild(layer);
       rotorEl!.appendChild(group);
 
       rotorEl!.appendChild(
@@ -292,9 +302,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
 
       rafId = null;
       spinning = false;
-      setRotorAngle(plan.targetAngle);
-      renderSegments(plan.segments, plan.winnerIndex);
-
+      // main renders the finished wheel after resolving the latest collection entries.
       updateAvailability();
 
       onSpinEnd({
@@ -338,6 +346,11 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   return {
     isSpinning: () => spinning,
     updateAvailability,
+    updatePosters: item => {
+      for (const slot of posterSlots) {
+        if (slot.id === item.id) setPoster(slot.layer, slot.path, item);
+      }
+    },
     renderCompletedState: state => {
       if (!state) {
         labels.length = 0;

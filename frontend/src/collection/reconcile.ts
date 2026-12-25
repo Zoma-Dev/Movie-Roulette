@@ -52,6 +52,29 @@ export function reconcileCollection(
   parsedLines: readonly ParsedLine[],
   generateId: IdGenerator = defaultIdGenerator,
 ): CollectionItem[] {
+  function reconcileLine(line: ParsedLine, previous?: CollectionItem): CollectionItem {
+    if (previous?.title === line.title) {
+      return previous.excluded === line.excluded ? previous : { ...previous, excluded: line.excluded };
+    }
+    return {
+      id: previous?.id ?? generateId(),
+      title: line.title,
+      excluded: line.excluded,
+      metadataStatus: "idle",
+      metadata: undefined,
+    };
+  }
+
+  // A single edit can temporarily match a neighbouring title. LCS would
+  // move that neighbour into the edited slot and drop the edited ID.
+  if (prevItems.length === parsedLines.length) {
+    let changes = 0;
+    for (const [index, line] of parsedLines.entries()) {
+      if (line.title !== prevItems[index]!.title && ++changes > 1) break;
+    }
+    if (changes <= 1) return parsedLines.map((line, i) => reconcileLine(line, prevItems[i]));
+  }
+
   const prevKeys = prevItems.map((item) => normalizeTitle(item.title));
   const nextKeys = parsedLines.map((line) => normalizeTitle(line.title));
 
@@ -109,16 +132,6 @@ export function reconcileCollection(
   return parsedLines.map((line, nextIdx) => {
     const matchedPrevIdx = matchedPrevByNext.get(nextIdx);
     const prevItem = matchedPrevIdx === undefined ? undefined : prevItems[matchedPrevIdx];
-    if (prevItem?.title === line.title) {
-      return { ...prevItem, excluded: line.excluded };
-    }
-
-    return {
-      id: prevItem?.id ?? generateId(),
-      title: line.title,
-      excluded: line.excluded,
-      metadataStatus: "idle",
-      metadata: undefined,
-    };
+    return reconcileLine(line, prevItem);
   });
 }

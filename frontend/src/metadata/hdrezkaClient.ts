@@ -22,8 +22,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isPath(value: unknown): value is string {
-  return typeof value === "string" && /^\/[^/]/.test(value)
-    && !/[\s\\]/.test(value) && !value.includes("..");
+  if (typeof value !== "string" || !/^\/[^/]/.test(value) || /[\s\\]/.test(value)) return false;
+  // Match the backend's path-segment check, allowing dots inside a film slug.
+  try {
+    const path = decodeURIComponent(value.split(/[?#]/, 1)[0]!);
+    return !path.split("/").some(part => part === "." || part === "..");
+  } catch {
+    return false;
+  }
 }
 
 function isWebUrl(value: unknown): value is string {

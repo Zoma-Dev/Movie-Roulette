@@ -51,7 +51,6 @@ const initialSettings = loadSettings();
 let lastCompletedSpin = loadLastCompletedSpin();
 let previousTitles = new Map(initialItems.map(item => [item.id, item.title]));
 let currentHdrezkaDomain = initialSettings.hdrezkaDomain;
-let lastWinner: CollectionItem | null = null;
 
 const notice = app.querySelector<HTMLElement>(".source-notice")!;
 const noticeKey = "movie-roulette:hdrezka-notice:v1";
@@ -81,13 +80,9 @@ const queue = createMetadataQueue({
     if (!item) return;
     saveCollection(items.map(persistentItem));
     if (result.status === "error") showSourceNotice();
-    if (lastWinner?.id === id) syncWinner(items);
     if (lastCompletedSpin?.segments.some(segment => segment.item.id === id)) {
-      lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, [item]);
-      saveLastCompletedSpin(lastCompletedSpin);
-      if (!wheelView.isSpinning()) {
-        wheelView.renderCompletedState(lastCompletedSpin);
-      }
+      syncWheel(items, item);
+      if (selectedItemId() === id) syncWinner(items);
     }
   },
 });
@@ -106,7 +101,7 @@ const settingsPanel = createSettingsPanel({
       currentHdrezkaDomain = settings.hdrezkaDomain;
       notice.hidden = true;
       scheduleMissingMetadata(collectionEditor.getItems(), "mirror");
-      if (lastWinner) resultCard.render(lastWinner);
+      syncWinner(collectionEditor.getItems());
       if (lastCompletedSpin && !wheelView.isSpinning()) wheelView.renderCompletedState(lastCompletedSpin);
     }
   },
@@ -133,8 +128,16 @@ function selectedItemId(): string | undefined {
 
 function syncWinner(items: readonly CollectionItem[]): void {
   const id = selectedItemId();
-  lastWinner = items.find(item => item.id === id) ?? null;
-  resultCard.render(lastWinner);
+  resultCard.render(items.find(item => item.id === id) ?? null);
+}
+
+function syncWheel(items: readonly CollectionItem[], posterUpdate?: CollectionItem): void {
+  if (!lastCompletedSpin) return;
+  lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, items);
+  saveLastCompletedSpin(lastCompletedSpin);
+  if (wheelView.isSpinning()) return;
+  if (posterUpdate) wheelView.updatePosters(posterUpdate);
+  else wheelView.renderCompletedState(lastCompletedSpin);
 }
 
 function rebuildAfterRemoval(items: readonly CollectionItem[]): void {
@@ -182,9 +185,7 @@ const collectionEditor = createCollectionEditor({
     if (removedIds.length) {
       rebuildAfterRemoval(items);
     } else if (lastCompletedSpin && renamed.length) {
-      lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, renamed);
-      wheelView.renderCompletedState(lastCompletedSpin);
-      saveLastCompletedSpin(lastCompletedSpin);
+      syncWheel(items);
     }
     syncWinner(items);
   },
@@ -210,9 +211,10 @@ const wheelView = createWheelView({
     collectionEditor.setDisabled(false);
     resultCard.setActionsDisabled(false);
     settingsPanel.setDisabled(false);
-    lastCompletedSpin = syncSpinMetadata(result, collectionEditor.getItems());
-    saveLastCompletedSpin(lastCompletedSpin);
-    syncWinner(collectionEditor.getItems());
+    const items = collectionEditor.getItems();
+    lastCompletedSpin = result;
+    syncWheel(items);
+    syncWinner(items);
   },
 });
 
@@ -222,8 +224,7 @@ if (lastCompletedSpin) {
   if (lastCompletedSpin.segments.some(({ item }) => !previousTitles.has(item.id))) {
     rebuildAfterRemoval(initialItems);
   } else {
-    lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, initialItems);
-    wheelView.renderCompletedState(lastCompletedSpin);
+    syncWheel(initialItems);
   }
   syncWinner(initialItems);
 }

@@ -49,10 +49,7 @@ export function syncSpinMetadata(
   const byId = new Map(items.map(item => [item.id, item]));
   function sync(snapshot: CollectionItem): CollectionItem {
     const current = byId.get(snapshot.id);
-    if (!current) return snapshot;
-    return persistentItem({
-      ...snapshot, title: current.title, metadataStatus: current.metadataStatus, metadata: current.metadata,
-    });
+    return current ? { ...persistentItem(current) } : snapshot;
   }
   return {
     ...spin,
