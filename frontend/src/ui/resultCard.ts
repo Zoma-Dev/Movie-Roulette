@@ -1,4 +1,5 @@
 import type { CollectionItem } from "../collection";
+import { posterUrl } from "../metadata/collectionMetadata";
 
 const DEFAULT_HDREZKA_DOMAIN = "rezka.ag";
 
@@ -94,7 +95,7 @@ export function createResultCard(options: ResultCardOptions): ResultCardHandle {
     }
 
     const posterHtml = typeof meta?.posterPath === "string" && meta.posterPath
-      ? `<div class="result-poster-wrap"><img class="result-poster" src="/api/poster?path=${encodeURIComponent(meta.posterPath)}" alt="${escapeHtml(item.title)}" /></div>`
+      ? `<div class="result-poster-wrap"><img class="result-poster" src="${escapeHtml(posterUrl(meta.posterPath, getDomain()))}" alt="${escapeHtml(item.title)}" /></div>`
       : "";
 
     const watchUrl = typeof meta?.hdrezkaPath === "string" && meta.hdrezkaPath.trim() ? buildHdrezkaUrl(getDomain(), meta.hdrezkaPath) : null;

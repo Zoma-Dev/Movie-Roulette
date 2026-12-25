@@ -1,3 +1,30 @@
+.source-notice:not([hidden]) {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 6px 8px 6px 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px #0006;
+  font-size: 13px;
+}
+
+.source-notice button {
+  border: 0;
+  background: transparent;
+  color: var(--card-text);
+  font-size: 20px;
+  cursor: pointer;
+}
+
 :root {
   color-scheme: dark;
   --bg-page: radial-gradient(circle at 50% 30%, #192030 0%, #0e121b 70%, #090c12 100%);

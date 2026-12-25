@@ -1,5 +1,7 @@
 import "./styles/main.css";
 import { deleteItem, setItemExcluded, type CollectionItem } from "./collection";
+import { applyLookup, persistentItem, prepareMetadata, syncSpinMetadata } from "./metadata/collectionMetadata";
+import { createMetadataQueue } from "./metadata/metadataQueue";
 import { loadCollection, saveCollection } from "./storage/collectionStorage";
 import { loadSettings, saveSettings } from "./storage/settingsStorage";
 import {
@@ -19,6 +21,10 @@ if (!app) {
 }
 
 app.innerHTML = `
+  <aside class="source-notice" hidden>
+    <span role="status">HDRezka временно недоступна. Рулетка работает локально.</span>
+    <button type="button" aria-label="Закрыть уведомление">×</button>
+  </aside>
   <main class="layout">
     <section class="panel" id="result-panel"></section>
     <section class="panel" id="wheel-panel"></section>
@@ -42,10 +48,54 @@ if (!resultPanel || !wheelPanel || !collectionPanel || !settingsPanelEl) {
 const initialItems = loadCollection();
 const initialSettings = loadSettings();
 let lastCompletedSpin = loadLastCompletedSpin();
-let previousItemIds = new Set(initialItems.map(item => item.id));
+let previousTitles = new Map(initialItems.map(item => [item.id, item.title]));
 let currentHdrezkaDomain = initialSettings.hdrezkaDomain;
 let lastWinner: CollectionItem | null = null;
 let lastWinnerDeleted = false;
+
+const notice = app.querySelector<HTMLElement>(".source-notice")!;
+const noticeKey = "movie-roulette:hdrezka-notice:v1";
+let notified = false;
+notice.querySelector("button")!.addEventListener("click", () => { notice.hidden = true; });
+
+function showSourceNotice(): void {
+  if (notified) return;
+  notified = true;
+  try {
+    if (sessionStorage.getItem(noticeKey)) return;
+    sessionStorage.setItem(noticeKey, "1");
+  } catch (error) {
+    console.warn("Cannot persist notification state:", error);
+  }
+  notice.hidden = false;
+}
+
+const queue = createMetadataQueue({
+  onStart: id => {
+    const item = collectionEditor.getItems().find(entry => entry.id === id);
+    if (item) item.metadataStatus = "loading";
+  },
+  onComplete: (id, title, result) => {
+    const items = collectionEditor.getItems();
+    const item = applyLookup(items, id, title, result);
+    if (!item) return;
+    saveCollection(items.map(persistentItem));
+    if (result.status === "error") showSourceNotice();
+    if (lastWinner?.id === id) syncWinner(items);
+    if (lastCompletedSpin?.segments.some(segment => segment.item.id === id)) {
+      lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, [item]);
+      saveLastCompletedSpin(lastCompletedSpin);
+      if (!wheelView.isSpinning() && item.metadata?.posterPath) {
+        wheelView.renderCompletedState(lastCompletedSpin);
+      }
+    }
+  },
+});
+
+function scheduleMissingMetadata(items: CollectionItem[], reason: "startup" | "edit" | "mirror"): void {
+  const missing = prepareMetadata(items, reason === "startup" ? undefined : previousTitles, reason === "mirror");
+  queue.schedule(missing, currentHdrezkaDomain, { keepRunning: true });
+}
 
 const settingsPanel = createSettingsPanel({
   container: settingsPanelEl,
@@ -54,7 +104,10 @@ const settingsPanel = createSettingsPanel({
     saveSettings(settings);
     if (settings.hdrezkaDomain !== currentHdrezkaDomain) {
       currentHdrezkaDomain = settings.hdrezkaDomain;
+      notice.hidden = true;
+      scheduleMissingMetadata(collectionEditor.getItems(), "mirror");
       if (lastWinner) resultCard.render(lastWinner, { deleted: lastWinnerDeleted });
+      if (lastCompletedSpin && !wheelView.isSpinning()) wheelView.renderCompletedState(lastCompletedSpin);
     }
   },
 });
@@ -85,12 +138,14 @@ const collectionEditor = createCollectionEditor({
   container: collectionPanel,
   initialItems,
   onChange: (items) => {
-    saveCollection(items);
     wheelView.updateAvailability();
 
-    const nextItemIds = new Set(items.map(item => item.id));
-    const removedIds = [...previousItemIds].filter(id => !nextItemIds.has(id));
-    previousItemIds = nextItemIds;
+    const nextTitles = new Map(items.map(item => [item.id, item.title]));
+    const removedIds = [...previousTitles.keys()].filter(id => !nextTitles.has(id));
+    for (const id of removedIds) queue.cancel(id);
+    scheduleMissingMetadata(items, "edit");
+    previousTitles = nextTitles;
+    saveCollection(items.map(persistentItem));
     if (lastCompletedSpin && removedIds.length > 0) {
       for (const id of removedIds) {
         lastCompletedSpin = stripDeletedItemMetadata(lastCompletedSpin, id);
@@ -105,6 +160,7 @@ const wheelView = createWheelView({
   container: wheelPanel,
   getItems: () => collectionEditor.getItems(),
   getSettings: settingsPanel.getSettings,
+  getHdrezkaDomain: () => currentHdrezkaDomain,
   onSpinStart: () => {
     collectionEditor.setDisabled(true);
     resultCard.setActionsDisabled(true);
@@ -114,15 +170,17 @@ const wheelView = createWheelView({
     collectionEditor.setDisabled(false);
     resultCard.setActionsDisabled(false);
     settingsPanel.setDisabled(false);
-    lastCompletedSpin = result;
-    saveLastCompletedSpin(result);
+    lastCompletedSpin = syncSpinMetadata(result, collectionEditor.getItems());
+    saveLastCompletedSpin(lastCompletedSpin);
     lastWinner = result.winnerItem;
     lastWinnerDeleted = false;
     resultCard.render(lastWinner, { deleted: lastWinnerDeleted });
   },
 });
 
+scheduleMissingMetadata(initialItems, "startup");
 if (lastCompletedSpin) {
+  lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, initialItems);
   wheelView.renderCompletedState(lastCompletedSpin);
   syncWinner(initialItems);
 }

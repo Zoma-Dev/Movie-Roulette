@@ -40,12 +40,17 @@ export function loadCollection(storage: Storage = window.localStorage): Collecti
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return [];
 
-    const payload = parsed as Partial<StoredCollectionPayload>;
+    const payload = parsed as { version?: unknown; items?: unknown[] };
     if (payload.version !== SCHEMA_VERSION || !Array.isArray(payload.items)) {
       return [];
     }
 
-    return payload.items.filter(isValidCollectionItem);
+    return payload.items.map(item => {
+      if (item && typeof item === "object" && !("metadataStatus" in item)) {
+        return { ...item, metadataStatus: "idle" as const, metadata: null };
+      }
+      return item;
+    }).filter(isValidCollectionItem);
   } catch (error) {
     console.warn("Failed to load collection from localStorage:", error);
     return [];

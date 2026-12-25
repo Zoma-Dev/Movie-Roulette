@@ -1,4 +1,5 @@
 import type { CollectionItem } from "../collection";
+import { posterUrl } from "../metadata/collectionMetadata";
 import {
   buildWheelSegments,
   DEFAULT_WHEEL_SETTINGS,
@@ -28,6 +29,7 @@ export interface WheelViewOptions {
   container: HTMLElement;
   getItems: () => CollectionItem[];
   getSettings?: () => WheelSettings;
+  getHdrezkaDomain: () => string;
   onSpinStart: () => void;
   onSpinEnd: (result: CompletedSpinState) => void;
 }
@@ -176,23 +178,15 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
       );
 
       const posterPath = segment.item.metadata?.posterPath;
-      if (posterPath) {
-        group.appendChild(
-          svgEl("image", {
-            href: `/api/poster?path=${encodeURIComponent(posterPath)}`,
-            x: 0,
-            y: 0,
-            width: SIZE,
-            height: SIZE,
-            preserveAspectRatio: "xMidYMid slice",
-          }),
-        );
-        group.appendChild(
-          svgEl("path", {
-            d: pathD,
-            fill: "rgba(0, 0, 0, 0.48)",
-          }),
-        );
+      if (typeof posterPath === "string" && posterPath) {
+        const layer = svgEl("g", {});
+        const image = svgEl("image", {
+          x: 0, y: 0, width: SIZE, height: SIZE, preserveAspectRatio: "xMidYMid slice",
+        });
+        image.addEventListener("error", () => layer.remove(), { once: true });
+        image.setAttribute("href", posterUrl(posterPath, options.getHdrezkaDomain()));
+        layer.append(image, svgEl("path", { d: pathD, fill: "rgba(0, 0, 0, 0.48)" }));
+        group.appendChild(layer);
       }
 
       rotorEl!.appendChild(group);

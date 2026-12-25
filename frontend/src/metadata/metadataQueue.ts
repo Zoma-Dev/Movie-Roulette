@@ -70,12 +70,13 @@ export function createMetadataQueue(options: MetadataQueueOptions) {
     for (const id of tasks.keys()) cancel(id);
   }
 
-  // Each call supplies the complete current list, not an incremental batch.
-  function schedule(items: readonly QueueItem[], domain: string): void {
+  // With idle-only snapshots, the caller explicitly cancels removed active IDs.
+  function schedule(items: readonly QueueItem[], domain: string, { keepRunning = false } = {}): void {
     clearTimeout(timer);
     timer = undefined;
     const titles = new Map(items.map(item => [item.id, item.title]));
     for (const [id, task] of tasks) {
+      if (keepRunning && task.controller && !titles.has(id) && task.domain === domain) continue;
       if (titles.get(id) !== task.title || task.domain !== domain) cancel(id);
     }
     for (const [id, title] of titles) {
