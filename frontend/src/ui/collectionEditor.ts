@@ -9,7 +9,6 @@ import {
 export interface CollectionEditorOptions {
   container: HTMLElement;
   initialItems: CollectionItem[];
-  debounceMs?: number;
   onChange: (items: CollectionItem[]) => void;
 }
 
@@ -22,9 +21,8 @@ export interface CollectionEditorHandle {
 export function createCollectionEditor(
   options: CollectionEditorOptions,
 ): CollectionEditorHandle {
-  const { container, onChange, debounceMs = 300 } = options;
+  const { container, onChange } = options;
   let currentItems: CollectionItem[] = [...options.initialItems];
-  let debounceTimer: number | null = null;
 
   container.innerHTML = `
     <div class="editor-header">
@@ -67,32 +65,12 @@ export function createCollectionEditor(
   textarea.value = serializeCollectionToText(currentItems);
   updateStats(currentItems);
 
-  textarea.addEventListener("input", () => {
-    if (debounceTimer !== null) {
-      window.clearTimeout(debounceTimer);
-    }
-    debounceTimer = window.setTimeout(() => {
-      debounceTimer = null;
-      commitText(textarea.value);
-    }, debounceMs);
-  });
-
-  // Если пользователь закрыл/перезагрузил вкладку раньше окончания debounce
-  textarea.addEventListener("blur", () => {
-    if (debounceTimer !== null) {
-      window.clearTimeout(debounceTimer);
-      debounceTimer = null;
-      commitText(textarea.value);
-    }
-  });
+  // Keep the pool current even if a spin starts before blur. Only metadata is debounced.
+  textarea.addEventListener("input", () => commitText(textarea.value));
 
   return {
     getItems: () => currentItems,
     setItems: (items: CollectionItem[]) => {
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
       currentItems = [...items];
       textarea.value = serializeCollectionToText(currentItems);
       updateStats(currentItems);

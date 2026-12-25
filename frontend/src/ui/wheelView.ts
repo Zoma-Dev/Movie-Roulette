@@ -31,6 +31,7 @@ export interface WheelViewOptions {
   getItems: () => CollectionItem[];
   getSettings?: () => WheelSettings;
   getHdrezkaDomain: () => string;
+  onSegmentSelect: (index: number) => void;
   onSpinStart: () => void;
   onSpinEnd: (result: CompletedSpinState) => void;
 }
@@ -38,7 +39,7 @@ export interface WheelViewOptions {
 export interface WheelViewHandle {
   isSpinning: () => boolean;
   updateAvailability: () => void;
-  renderCompletedState: (state: CompletedSpinState) => void;
+  renderCompletedState: (state: CompletedSpinState | null) => void;
 }
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number): { x: number; y: number } {
@@ -86,6 +87,22 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
   return el;
 }
 
+export function bindSegmentSelection(
+  target: EventTarget, isSpinning: () => boolean, select: () => void,
+): void {
+  const activate = () => {
+    if (!isSpinning()) select();
+  };
+  target.addEventListener("click", activate);
+  target.addEventListener("keydown", event => {
+    const { key } = event as KeyboardEvent;
+    if (key === "Enter" || key === " ") {
+      event.preventDefault();
+      activate();
+    }
+  });
+}
+
 export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   const { container, getItems, onSpinStart, onSpinEnd } = options;
   const getSettings = options.getSettings ?? (() => DEFAULT_WHEEL_SETTINGS);
@@ -110,6 +127,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   }
 
   container.innerHTML = `
+    <div class="wheel-brand"><img src="/icon-mark.svg" width="32" height="32" alt="" />Колесо Просмотра</div>
     <div class="wheel-wrapper">
       <div class="wheel-stage">
         <div class="wheel-pointer" aria-hidden="true"></div>
@@ -117,7 +135,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
           id="wheel-svg"
           class="wheel-svg"
           viewBox="0 0 ${SIZE} ${SIZE}"
-          role="img"
+          role="group"
           aria-label="Колесо случайного выбора"
         >
           <defs id="wheel-defs"></defs>
@@ -125,7 +143,6 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
         </svg>
         <button id="spin-btn" class="spin-btn-center" type="button">Крутить</button>
       </div>
-      <p id="wheel-status" class="wheel-status">Добавьте фильмы в коллекцию и нажмите «Крутить».</p>
     </div>
   `;
 
@@ -133,9 +150,8 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   const defsEl = container.querySelector<SVGDefsElement>("#wheel-defs");
   const rotorEl = container.querySelector<SVGGElement>("#wheel-rotor");
   const spinBtn = container.querySelector<HTMLButtonElement>("#spin-btn");
-  const statusEl = container.querySelector<HTMLParagraphElement>("#wheel-status");
 
-  if (!svgRoot || !defsEl || !rotorEl || !spinBtn || !statusEl) {
+  if (!svgRoot || !defsEl || !rotorEl || !spinBtn) {
     throw new Error("Failed to initialize wheel view DOM elements");
   }
 
@@ -175,6 +191,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
     const step = 360 / count;
     const fontSize = getFontSize(count);
 
+    const controls = svgEl("g", { class: "wheel-controls" });
     segments.forEach((segment, index) => {
       const startDeg = index * step;
       const endDeg = (index + 1) * step;
@@ -232,22 +249,22 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
       label.textContent = truncateTitle(segment.item.title, count);
       labels.push({ node: label, angle: textAngle });
       rotorEl!.appendChild(label);
+
+      const control = svgEl("path", {
+        d: pathD, class: "wheel-segment", role: "button",
+        "aria-label": segment.item.title, "aria-pressed": String(index === highlightIndex),
+        "aria-disabled": String(spinning), tabindex: spinning ? -1 : 0,
+      });
+      bindSegmentSelection(control, () => spinning, () => {
+        controls.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        control.setAttribute("aria-pressed", "true");
+        options.onSegmentSelect(index);
+      });
+      controls.appendChild(control);
     });
     orientLabels();
 
-    // Подсветка победителя поверх всех границ
-    if (highlightIndex !== null && highlightIndex >= 0 && highlightIndex < count) {
-      const winPath = createWedgePath(highlightIndex * step, (highlightIndex + 1) * step);
-      rotorEl!.appendChild(
-        svgEl("path", {
-          d: winPath,
-          fill: "none",
-          stroke: "#ffd166",
-          "stroke-width": 4,
-          "stroke-linejoin": "round",
-        }),
-      );
-    }
+    rotorEl!.appendChild(controls);
   }
 
   function updateAvailability(): void {
@@ -258,12 +275,6 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
 
     const availableCount = getItems().filter((item) => !item.excluded).length;
     spinBtn!.disabled = availableCount === 0;
-
-    if (availableCount === 0) {
-      statusEl!.textContent = "Нет доступных записей — добавьте фильмы или снимите «!».";
-    } else if (rotorEl!.children.length <= 1) {
-      statusEl!.textContent = `Готово к запуску (в пуле: ${availableCount}).`;
-    }
   }
 
   function runAnimation(plan: SpinPlan): void {
@@ -284,7 +295,6 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
       setRotorAngle(plan.targetAngle);
       renderSegments(plan.segments, plan.winnerIndex);
 
-      statusEl!.textContent = `Выпало: ${plan.winnerItem.title}`;
       updateAvailability();
 
       onSpinEnd({
@@ -315,7 +325,6 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
 
     spinning = true;
     spinBtn.disabled = true;
-    statusEl.textContent = "Колесо вращается...";
 
     renderSegments(segments, null);
     const plan = planSpin(segments, settings, currentAngle);
@@ -329,10 +338,15 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   return {
     isSpinning: () => spinning,
     updateAvailability,
-    renderCompletedState: (state: CompletedSpinState) => {
-      renderSegments(state.segments, state.winnerIndex);
+    renderCompletedState: state => {
+      if (!state) {
+        labels.length = 0;
+        renderEmptyWheel();
+        return;
+      }
+      const { selectedIndex = state.winnerIndex } = state;
+      renderSegments(state.segments, selectedIndex);
       setRotorAngle(state.finalAngle);
-      statusEl.textContent = `Последний результат: ${state.winnerItem.title}`;
     },
   };
 }

@@ -7,11 +7,12 @@ import { loadSettings, saveSettings } from "./storage/settingsStorage";
 import {
   loadLastCompletedSpin,
   saveLastCompletedSpin,
-  stripDeletedItemMetadata,
+  clearLastCompletedSpin,
 } from "./storage/spinStorage";
 import { createCollectionEditor } from "./ui/collectionEditor";
 import { createResultCard } from "./ui/resultCard";
 import { createSettingsPanel } from "./ui/settingsPanel";
+import { buildWheelSegments, getSegmentIndexAtAngle } from "./wheel";
 import { createWheelView } from "./ui/wheelView";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -51,7 +52,6 @@ let lastCompletedSpin = loadLastCompletedSpin();
 let previousTitles = new Map(initialItems.map(item => [item.id, item.title]));
 let currentHdrezkaDomain = initialSettings.hdrezkaDomain;
 let lastWinner: CollectionItem | null = null;
-let lastWinnerDeleted = false;
 
 const notice = app.querySelector<HTMLElement>(".source-notice")!;
 const noticeKey = "movie-roulette:hdrezka-notice:v1";
@@ -106,7 +106,7 @@ const settingsPanel = createSettingsPanel({
       currentHdrezkaDomain = settings.hdrezkaDomain;
       notice.hidden = true;
       scheduleMissingMetadata(collectionEditor.getItems(), "mirror");
-      if (lastWinner) resultCard.render(lastWinner, { deleted: lastWinnerDeleted });
+      if (lastWinner) resultCard.render(lastWinner);
       if (lastCompletedSpin && !wheelView.isSpinning()) wheelView.renderCompletedState(lastCompletedSpin);
     }
   },
@@ -125,13 +125,44 @@ const resultCard = createResultCard({
   },
 });
 
-function syncWinner(items: readonly CollectionItem[]): void {
+function selectedItemId(): string | undefined {
   if (!lastCompletedSpin) return;
-  const { winnerItem } = lastCompletedSpin;
-  const found = items.find(item => item.id === winnerItem.id);
-  lastWinner = found ?? winnerItem;
-  lastWinnerDeleted = !found;
-  resultCard.render(lastWinner, { deleted: lastWinnerDeleted });
+  const { segments, selectedIndex = lastCompletedSpin.winnerIndex } = lastCompletedSpin;
+  return selectedIndex === null ? undefined : segments[selectedIndex]?.item.id;
+}
+
+function syncWinner(items: readonly CollectionItem[]): void {
+  const id = selectedItemId();
+  lastWinner = items.find(item => item.id === id) ?? null;
+  resultCard.render(lastWinner);
+}
+
+function rebuildAfterRemoval(items: readonly CollectionItem[]): void {
+  const previous = lastCompletedSpin;
+  const segments = buildWheelSegments(items.map(persistentItem), settingsPanel.getSettings().segmentCount);
+  if (!segments.length) {
+    lastCompletedSpin = null;
+    clearLastCompletedSpin();
+  } else {
+    const finalAngle = previous?.finalAngle ?? 0;
+    const winnerIndex = getSegmentIndexAtAngle(finalAngle, segments.length);
+    // Keep an unaffected selection even when the random sample omits it.
+    const selectedId = selectedItemId();
+    const selected = items.find(item => item.id === selectedId && !item.excluded);
+    let selectedIndex: number | null = null;
+    if (selected) {
+      selectedIndex = segments.findIndex(segment => segment.item.id === selected.id);
+      if (selectedIndex === -1) {
+        selectedIndex = winnerIndex;
+        segments[selectedIndex]!.item = persistentItem(selected);
+      }
+    }
+    lastCompletedSpin = {
+      segments, finalAngle, winnerIndex, winnerItem: segments[winnerIndex]!.item, selectedIndex,
+    };
+    saveLastCompletedSpin(lastCompletedSpin);
+  }
+  wheelView.renderCompletedState(lastCompletedSpin);
 }
 
 const collectionEditor = createCollectionEditor({
@@ -148,14 +179,11 @@ const collectionEditor = createCollectionEditor({
     scheduleMissingMetadata(items, "edit");
     previousTitles = nextTitles;
     saveCollection(items.map(persistentItem));
-    if (lastCompletedSpin && (removedIds.length > 0 || renamed.length > 0)) {
-      for (const id of removedIds) {
-        lastCompletedSpin = stripDeletedItemMetadata(lastCompletedSpin, id);
-      }
-      if (renamed.length > 0) {
-        lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, renamed);
-        if (!wheelView.isSpinning()) wheelView.renderCompletedState(lastCompletedSpin);
-      }
+    if (removedIds.length) {
+      rebuildAfterRemoval(items);
+    } else if (lastCompletedSpin && renamed.length) {
+      lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, renamed);
+      wheelView.renderCompletedState(lastCompletedSpin);
       saveLastCompletedSpin(lastCompletedSpin);
     }
     syncWinner(items);
@@ -167,6 +195,12 @@ const wheelView = createWheelView({
   getItems: () => collectionEditor.getItems(),
   getSettings: settingsPanel.getSettings,
   getHdrezkaDomain: () => currentHdrezkaDomain,
+  onSegmentSelect: selectedIndex => {
+    if (!lastCompletedSpin) return;
+    lastCompletedSpin = { ...lastCompletedSpin, selectedIndex };
+    saveLastCompletedSpin(lastCompletedSpin);
+    syncWinner(collectionEditor.getItems());
+  },
   onSpinStart: () => {
     collectionEditor.setDisabled(true);
     resultCard.setActionsDisabled(true);
@@ -178,15 +212,18 @@ const wheelView = createWheelView({
     settingsPanel.setDisabled(false);
     lastCompletedSpin = syncSpinMetadata(result, collectionEditor.getItems());
     saveLastCompletedSpin(lastCompletedSpin);
-    lastWinner = result.winnerItem;
-    lastWinnerDeleted = false;
-    resultCard.render(lastWinner, { deleted: lastWinnerDeleted });
+    syncWinner(collectionEditor.getItems());
   },
 });
 
 scheduleMissingMetadata(initialItems, "startup");
 if (lastCompletedSpin) {
-  lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, initialItems);
-  wheelView.renderCompletedState(lastCompletedSpin);
+  // Older saves kept deleted entries in the wheel after stripping their metadata.
+  if (lastCompletedSpin.segments.some(({ item }) => !previousTitles.has(item.id))) {
+    rebuildAfterRemoval(initialItems);
+  } else {
+    lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, initialItems);
+    wheelView.renderCompletedState(lastCompletedSpin);
+  }
   syncWinner(initialItems);
 }

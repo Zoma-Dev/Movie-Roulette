@@ -29,6 +29,14 @@ function restore(value: unknown, version = 1) {
 }
 
 describe("spinStorage", () => {
+  it("restores manual selection without replacing the winner or changing the angle", () => {
+    const state = { ...spin(), selectedIndex: 2 };
+    expect(restore(state)).toEqual(state);
+    for (const selectedIndex of [-1, 6, 1.5, "2"]) {
+      expect(restore({ ...state, selectedIndex })).toBeNull();
+    }
+  });
+
   it.each([6, 12, 24])("round-trips %i segments and clears only the spin", count => {
     const storage = createMemoryStorage();
     storage.setItem("other", "keep");

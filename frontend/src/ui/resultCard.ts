@@ -6,6 +6,18 @@ const MEDIA_LABELS: Record<string, string> = {
   film: "Фильм", series: "Сериал", cartoon: "Мультфильм", anime: "Аниме",
 };
 
+export function getRatingColor(value: unknown): string | null {
+  const score = typeof value === "string" && /^\d+(?:[.,]\d+)?$/.test(value.trim())
+    ? Number(value.replace(",", "."))
+    : value;
+  if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 10) return null;
+  if (score >= 7.5) return "#4ade80";
+  if (score >= 6.5) return "#a3e635";
+  if (score >= 5.5) return "#facc15";
+  if (score >= 4) return "#fb923c";
+  return "#f87171";
+}
+
 export interface ResultCardOptions {
   container: HTMLElement;
   getHdrezkaDomain?: () => string;
@@ -58,26 +70,19 @@ export function createResultCard(options: ResultCardOptions): ResultCardHandle {
     const item = currentItem;
     const meta = item.metadata;
 
-    const metaChips: string[] = [];
-    if (meta?.year !== undefined) {
-      metaChips.push(`<span class="result-chip">${escapeHtml(String(meta.year))}</span>`);
-    }
-    if (meta?.mediaType) {
-      metaChips.push(`<span class="result-chip">${escapeHtml(MEDIA_LABELS[meta.mediaType] ?? meta.mediaType)}</span>`);
-    }
+    const info = [meta?.year, meta?.mediaType && (MEDIA_LABELS[meta.mediaType] ?? meta.mediaType)]
+      .filter(Boolean).map(value => `<span>${escapeHtml(String(value))}</span>`).join("");
 
-    const ratingBadges: string[] = [];
-    if (typeof meta?.ratings?.hdrezka === "number") {
-      ratingBadges.push(`<span class="rating-badge">HDRezka: <strong>${meta.ratings.hdrezka}</strong></span>`);
+    const ratings = meta?.ratings;
+    const rows: string[] = [];
+    for (const [label, value] of [
+      ["HDRezka", ratings?.hdrezka], ["IMDb", ratings?.imdb], ["КП", ratings?.kinopoisk],
+    ] as const) {
+      const color = getRatingColor(value);
+      if (color) rows.push(`<dt>${label}</dt><dd style="color: ${color}">${escapeHtml(String(value))}</dd>`);
     }
-    if (typeof meta?.ratings?.imdb === "number") {
-      ratingBadges.push(`<span class="rating-badge">IMDb: <strong>${meta.ratings.imdb}</strong></span>`);
-    }
-    if (typeof meta?.ratings?.kinopoisk === "number") {
-      ratingBadges.push(`<span class="rating-badge">КП: <strong>${meta.ratings.kinopoisk}</strong></span>`);
-    }
-    if (typeof meta?.ratings?.rottenTomatoes === "number") {
-      ratingBadges.push(`<span class="rating-badge">RT: <strong>${meta.ratings.rottenTomatoes}%</strong></span>`);
+    if (typeof ratings?.rottenTomatoes === "number") {
+      rows.push(`<dt>RT</dt><dd>${ratings.rottenTomatoes}%</dd>`);
     }
 
     const externalLinks: string[] = [];
@@ -130,12 +135,16 @@ export function createResultCard(options: ResultCardOptions): ResultCardHandle {
           <div class="result-card-actions">${actionsHtml}</div>
         </div>
 
-        ${posterHtml}
+        ${posterHtml || info || rows.length ? `
+          <div class="result-summary">
+            ${posterHtml}
+            <div class="result-details">
+              ${info ? `<div class="result-meta">${info}</div>` : ""}
+              ${rows.length ? `<dl class="result-ratings">${rows.join("")}</dl>` : ""}
+            </div>
+          </div>` : ""}
+        <h3 class="result-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
 
-        <h3 class="result-title">${escapeHtml(item.title)}</h3>
-
-        ${metaChips.length > 0 ? `<div class="result-meta">${metaChips.join("")}</div>` : ""}
-        ${ratingBadges.length > 0 ? `<div class="result-ratings">${ratingBadges.join("")}</div>` : ""}
         ${externalLinks.length > 0 ? `<div class="result-links">${externalLinks.join("")}</div>` : ""}
 
         <div class="result-footer">
@@ -171,7 +180,7 @@ export function createResultCard(options: ResultCardOptions): ResultCardHandle {
       isDeleted = renderOptions?.deleted ?? false;
       renderView();
     },
-      setActionsDisabled: (disabled: boolean) => {
+    setActionsDisabled: (disabled: boolean) => {
       actionsDisabled = disabled;
       container.querySelectorAll<HTMLButtonElement>(".card-action-btn").forEach((button) => {
         button.disabled = disabled;

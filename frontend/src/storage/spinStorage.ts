@@ -7,11 +7,14 @@ const SCHEMA_VERSION = 1;
 
 function isValidSpin(value: unknown): value is CompletedSpinState {
   if (!value || typeof value !== "object") return false;
-  const { segments, winnerIndex, winnerItem, finalAngle } = value as Partial<CompletedSpinState>;
+  const { segments, winnerIndex, winnerItem, selectedIndex, finalAngle } = value as Partial<CompletedSpinState>;
   if (!Array.isArray(segments) || segments.length < 6 || segments.length > 24) return false;
   if (!segments.every((segment, index) =>
     segment?.slotIndex === index && isValidCollectionItem(segment.item)
   )) return false;
+
+  if (selectedIndex != null && (!Number.isInteger(selectedIndex)
+    || selectedIndex < 0 || selectedIndex >= segments.length)) return false;
 
   return typeof winnerIndex === "number" && Number.isInteger(winnerIndex)
     && winnerIndex >= 0 && winnerIndex < segments.length

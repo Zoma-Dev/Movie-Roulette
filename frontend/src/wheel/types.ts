@@ -32,4 +32,6 @@ export interface CompletedSpinState {
   winnerIndex: number;
   winnerItem: CollectionItem;
   finalAngle: number;
+  // undefined follows the pointer, null means the selection was deleted.
+  selectedIndex?: number | null;
 }
