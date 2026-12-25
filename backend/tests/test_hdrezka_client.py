@@ -7,6 +7,16 @@ import pytest
 from app.services.hdrezka import HdrezkaClient
 
 
+@pytest.fixture(autouse=True)
+def default_mirrors(monkeypatch):
+    monkeypatch.delenv("HDREZKA_FALLBACK_DOMAINS", raising=False)
+
+
+@pytest.fixture
+def single_domain(monkeypatch):
+    monkeypatch.setenv("HDREZKA_FALLBACK_DOMAINS", "")
+
+
 def lookup(handler, domain="rezka.ag", title="Интерстеллар"):
     async def run():
         transport = httpx.MockTransport(handler)
@@ -45,12 +55,16 @@ def test_empty_search_preserves_season_and_brackets_without_fallback(hdrezka_htm
     assert result.status == "not_found"
 
 
-def test_no_fallback_on_blocked_search():
+def test_all_mirrors_blocked_preserve_query():
+    hosts = []
+
     def handler(request):
+        hosts.append(request.url.host)
         assert request.url.params["q"] == "Во все тяжкие 2 сезон"
         return httpx.Response(403)
 
     assert lookup(handler, title="⏰ Во  все тяжкие 2 сезон").status == "error"
+    assert hosts == ["rezka.ag", "hdrezka.ag", "hdrezka.me", "hdrezka.co"]
 
 
 def test_complete_lookup_with_custom_mirror(hdrezka_html):
@@ -89,13 +103,13 @@ def test_stop_after_search(hdrezka_html, fixture, status):
     result = lookup(handler)
     assert result.status == status
     assert result.metadata is None
-    assert calls == ["/search/"]
+    assert calls == ["/search/"] * (1 if status == "not_found" else 4)
 
 
 @pytest.mark.parametrize("exception,reason", [
     (httpx.ReadTimeout, "timeout"), (httpx.ConnectError, "network_error"),
 ])
-def test_one_retry_only(exception, reason):
+def test_one_retry_only(exception, reason, single_domain):
     calls = []
 
     def handler(request):
@@ -107,7 +121,7 @@ def test_one_retry_only(exception, reason):
     assert calls == ["/search/", "/search/"]
 
 
-def test_recovery_on_retry(hdrezka_html):
+def test_recovery_on_retry(hdrezka_html, single_domain):
     calls = []
 
     def handler(request):
@@ -127,7 +141,7 @@ def test_recovery_on_retry(hdrezka_html):
     (200, {}, "<script>window._cf_chl_opt={}</script>", "access_denied"),
     (302, {"location": "https://127.0.0.1/"}, "", "http_302"),
 ])
-def test_no_retry_or_redirect(status, headers, body, reason):
+def test_no_retry_or_redirect(status, headers, body, reason, single_domain):
     calls = []
 
     def handler(request):
@@ -212,4 +226,72 @@ def test_missing_detail_fields_preserve_search_poster_and_year(hdrezka_html):
 
     result = lookup(handler)
     assert result.status == "found"
-    assert (result.metadata.poster_path, result.metadata.year) == ("/i/search.jpeg", 2014)
+    assert (result.metadata.poster_path, result.metadata.year) == ("https://rezka.ag/i/search.jpeg", 2014)
+
+
+@pytest.mark.parametrize("failure", [
+    401, 403, 404, 503, "timeout", "network", "login", "redirect", "captcha", "prompt",
+])
+def test_first_available_mirror(hdrezka_html, failure):
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.host, request.url.path))
+        if request.url.host == "user.example":
+            if failure == "timeout":
+                raise httpx.ReadTimeout("timeout", request=request)
+            if failure == "network":
+                raise httpx.ConnectError("unavailable", request=request)
+            if failure == "login":
+                return httpx.Response(200, text='<form><input type="password"></form>')
+            if failure == "redirect":
+                return httpx.Response(302, headers={"location": "/login/"})
+            if failure == "captcha":
+                return httpx.Response(200, headers={"cf-mitigated": "challenge"})
+            if failure == "prompt":
+                return httpx.Response(200, text=(
+                    '<div class="b-content__search_wrapper"><div class="b-info__page">'
+                    '<div class="b-info__message">Войдите на сайт</div></div></div>'
+                ))
+            return httpx.Response(failure)
+        if request.url.path == "/search/":
+            assert request.url.params["q"] == "Интерстеллар"
+            return httpx.Response(200, text=hdrezka_html["search_interstellar"])
+        return httpx.Response(200, text=hdrezka_html["item_movie"])
+
+    result = lookup(handler, "User.Example")
+    assert result.status == "found"
+    assert result.metadata.hdrezka_path == "/films/fiction/2259-interstellar-2014.html"
+    assert result.metadata.poster_path.startswith("https://static.hdrezka.ac/i/")
+    assert calls == [
+        ("user.example", "/search/"), ("rezka.ag", "/search/"),
+        ("rezka.ag", result.metadata.hdrezka_path),
+    ]
+
+
+@pytest.mark.parametrize("detail_status", [200, 503])
+def test_custom_mirrors_and_relative_poster(monkeypatch, hdrezka_html, detail_status):
+    monkeypatch.setenv(
+        "HDREZKA_FALLBACK_DOMAINS",
+        "USER.example, localhost, 127.0.0.1, https://bad.example, a.local, , a.example, A.example, B.EXAMPLE",
+    )
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        if request.url.host != "b.example":
+            return httpx.Response(403)
+        if request.url.path == "/search/":
+            html = hdrezka_html["search_interstellar"].replace(
+                "./Поиск по сайту_files/m945e8e379ae5op98c79x.jpeg", "/i/search.jpeg"
+            )
+            return httpx.Response(200, text=html)
+        return httpx.Response(detail_status, text=(
+            '<div class="b-post"></div><meta property="og:image" content="/i/detail.jpeg">'
+        ))
+
+    result = lookup(handler, "user.example")
+    assert hosts == ["user.example", "a.example", "b.example", "b.example"]
+    assert result.status == "found"
+    name = "detail" if detail_status == 200 else "search"
+    assert result.metadata.poster_path == f"https://b.example/i/{name}.jpeg"

@@ -1,8 +1,10 @@
 import asyncio
 import ipaddress
+import os
 import re
 import socket
 import unicodedata
+from contextlib import nullcontext
 
 import httpx
 
@@ -10,6 +12,8 @@ from .models import LookupResult
 from .parser import InvalidItemPage, is_cloudflare_challenge, parse_item_page, parse_search_page
 
 _TIMEOUT = httpx.Timeout(5.0, connect=3.0)
+FALLBACK_DOMAINS = ("rezka.ag", "hdrezka.ag", "hdrezka.me", "hdrezka.co")
+_LOOKUP_SECONDS = 9.0  # Leave time for the response before the frontend's 10s deadline.
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -29,6 +33,13 @@ def _valid_hostname(domain: str) -> bool:
         and labels[-1][0:1].isalpha()
         and all(_LABEL.fullmatch(label) for label in labels)
     )
+
+
+def _domains(primary: str) -> list[str]:
+    override = os.getenv("HDREZKA_FALLBACK_DOMAINS")
+    candidates = FALLBACK_DOMAINS if override is None else override.split(",")
+    hosts = (host.strip().lower() for host in candidates)
+    return list(dict.fromkeys([primary] + [host for host in hosts if _valid_hostname(host)]))
 
 
 class _LookupError(Exception):
@@ -64,14 +75,14 @@ class _PublicTransport(httpx.AsyncHTTPTransport):
 
 
 async def _get_html(
-    client: httpx.AsyncClient, url: str, params: dict[str, str] | None = None
+    client: httpx.AsyncClient, url: str, params: dict[str, str] | None = None, *, retry: bool = True
 ) -> str:
     for attempt in range(2):
         try:
             response = await client.get(url, params=params, timeout=_TIMEOUT, follow_redirects=False)
             break
         except (httpx.ConnectError, httpx.ReadTimeout):
-            if attempt:
+            if attempt or not retry:
                 raise
     if is_cloudflare_challenge(response.status_code, response.headers, response.text):
         raise _LookupError("access_denied")
@@ -93,34 +104,59 @@ class HdrezkaClient:
         if not title:
             return LookupResult(status="error", error="empty_title")
 
-        if self._client is not None:
-            return await self._lookup(self._client, title, domain)
-        async with httpx.AsyncClient(transport=_PublicTransport()) as client:
-            return await self._lookup(client, title, domain)
+        hosts = _domains(domain)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _LOOKUP_SECONDS
+        for index, host in enumerate(hosts):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return LookupResult(status="error", error="timeout")
+            budget = remaining / (len(hosts) - index)
+            if index == 0:
+                budget = max(3.0, budget)
+            search_deadline = min(deadline, loop.time() + budget)
+            # The transport pins IPs. Keep TLS connections and cookies isolated per mirror.
+            session = nullcontext(self._client) if self._client is not None else httpx.AsyncClient(
+                transport=_PublicTransport()
+            )
+            async with session as client:
+                result = await self._lookup(client, title, host, search_deadline, deadline, retry=len(hosts) == 1)
+            if result.status == "error":
+                continue
+            metadata = result.metadata
+            if metadata and metadata.poster_path and metadata.poster_path.startswith("/i/"):
+                metadata.poster_path = f"https://{host}{metadata.poster_path}"
+            return result
+        return result
 
     @staticmethod
-    async def _lookup(client: httpx.AsyncClient, title: str, domain: str) -> LookupResult:
+    async def _lookup(
+        client: httpx.AsyncClient, title: str, domain: str,
+        search_deadline: float, deadline: float, retry: bool,
+    ) -> LookupResult:
         origin = f"https://{domain}"
         params = {"do": "search", "subaction": "search", "q": title}
         try:
-            html = await _get_html(client, origin + "/search/", params)
+            async with asyncio.timeout_at(search_deadline):
+                html = await _get_html(client, origin + "/search/", params, retry=retry)
+                result = await asyncio.to_thread(parse_search_page, html)
         except _LookupError as exc:
             return LookupResult(status="error", error=str(exc))
-        except httpx.TimeoutException:
+        except (TimeoutError, httpx.TimeoutException):
             return LookupResult(status="error", error="timeout")
         except httpx.HTTPStatusError as exc:
             return LookupResult(status="error", error=f"http_{exc.response.status_code}")
         except httpx.RequestError:
             return LookupResult(status="error", error="network_error")
 
-        result = await asyncio.to_thread(parse_search_page, html)
         first = result.metadata
         if result.status != "found" or first is None:
             return result
         try:
-            html = await _get_html(client, origin + first.hdrezka_path)
-            item = await asyncio.to_thread(parse_item_page, html, first.hdrezka_path)
-        except (httpx.HTTPError, _LookupError, InvalidItemPage):
+            async with asyncio.timeout_at(deadline):
+                html = await _get_html(client, origin + first.hdrezka_path)
+                item = await asyncio.to_thread(parse_item_page, html, first.hdrezka_path)
+        except (TimeoutError, httpx.HTTPError, _LookupError, InvalidItemPage):
             return result
 
         # Missing fields on the item page must not erase search data.

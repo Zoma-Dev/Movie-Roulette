@@ -82,8 +82,10 @@ def parse_search_page(html: str) -> SearchParseResult:
         return LookupResult(status="error", error="invalid_search_page")
     card = wrapper.select_one(".b-content__inline_items .b-content__inline_item")
     if card is None:
-        if not wrapper.select_one(".b-content__inline_item") and wrapper.select_one(
-            ".b-info__page .b-info__message"
+        message = _text(wrapper, ".b-info__page .b-info__message").casefold()
+        # Login prompts can use the same message container as a genuine empty search.
+        if not wrapper.select_one(".b-content__inline_item") and any(
+            phrase in message for phrase in ("не удалось ничего найти", "ничего не найдено", "нет результатов")
         ):
             return LookupResult(status="not_found")
         return LookupResult(status="error", error="invalid_search_page")
