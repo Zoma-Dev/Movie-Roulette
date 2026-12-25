@@ -40,6 +40,20 @@ body {
   padding: 20px 28px;
 }
 
+@media (max-width: 1371px) {
+  .layout {
+    grid-template-columns: minmax(320px, 1fr) minmax(0, 1.4fr) minmax(320px, 1fr);
+    gap: 16px;
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 1060px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Серые карточки с обводкой */
 .panel {
   display: flex;
@@ -324,7 +338,8 @@ body {
 
 /* ================= РЕДАКТОР КОЛЛЕКЦИИ ================= */
 
-.editor-header {
+.editor-header,
+.settings-header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -334,7 +349,8 @@ body {
   border-bottom: 1px solid var(--card-border);
 }
 
-.editor-header h2 {
+.editor-header h2,
+.settings-header h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
@@ -361,10 +377,9 @@ body {
   border-radius: 4px;
 }
 
-.collection-textarea {
+.collection-textarea,
+.setting-input {
   width: 100%;
-  min-height: 480px;
-  resize: vertical;
   padding: 10px 12px;
   border-radius: 6px;
   border: 1px solid var(--card-border);
@@ -375,12 +390,103 @@ body {
   line-height: 1.5;
 }
 
-.collection-textarea:focus {
+.collection-textarea {
+  flex: 1 1 auto;
+  min-height: 180px;
+  resize: vertical;
+}
+
+.layout > #collection-panel .collection-textarea {
+  min-height: 480px;
+}
+
+.collection-textarea:focus,
+.setting-input:focus {
   outline: none;
   border-color: #5b8cff;
 }
 
-.collection-textarea:disabled {
+.collection-textarea:disabled,
+.setting-input:disabled,
+.setting-range:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.side-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: calc(100vh - 40px);
+  min-height: 580px;
+}
+
+.side-column #collection-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.side-column .collection-textarea {
+  resize: none;
+}
+
+.side-column #settings-panel {
+  flex-shrink: 0;
+}
+
+/* На низких экранах даём странице прокручиваться без перекрытия карточек. */
+@media (max-height: 740px) {
+  .side-column #collection-panel {
+    flex-shrink: 0;
+  }
+}
+
+.settings-list,
+.setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setting-row {
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.setting-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.setting-value {
+  min-width: 46px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--pill-bg);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.setting-range {
+  width: 100%;
+  margin: 0;
+  accent-color: #5b8cff;
+  cursor: pointer;
+}
+
+.setting-range:focus-visible {
+  outline: 2px solid #5b8cff;
+  outline-offset: 3px;
+}
+
+.setting-input {
+  padding: 7px 10px;
+}
+
+.settings-disabled .setting-row {
+  color: var(--card-muted);
 }

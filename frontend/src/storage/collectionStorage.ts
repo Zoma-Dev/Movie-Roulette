@@ -16,7 +16,7 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<MetadataStatus>([
   "error",
 ]);
 
-function isValidCollectionItem(value: unknown): value is CollectionItem {
+export function isValidCollectionItem(value: unknown): value is CollectionItem {
   if (typeof value !== "object" || value === null) return false;
   const item = value as Record<string, unknown>;
 
