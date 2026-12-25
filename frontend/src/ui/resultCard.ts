@@ -166,8 +166,6 @@ export function createResultCard(options: ResultCardOptions): ResultCardHandle {
 
     deleteBtn?.addEventListener("click", () => {
       if (!currentItem || isDeleted || actionsDisabled) return;
-      const confirmed = window.confirm(`Удалить «${currentItem.title}» из коллекции?`);
-      if (!confirmed) return;
       onDelete(currentItem.id);
     });
   }

@@ -453,7 +453,7 @@ body {
   flex-wrap: wrap;
 }
 
-.queue-dialog {
+.confirmation-dialog {
   width: min(390px, 92vw);
   padding: 22px;
   color: var(--card-text);
@@ -463,27 +463,27 @@ body {
   box-shadow: 0 16px 48px #0008;
 }
 
-.queue-dialog::backdrop {
+.confirmation-dialog::backdrop {
   background: #070a10aa;
 }
 
-.queue-dialog h2 {
+.confirmation-dialog h2 {
   margin: 0;
   font-size: 17px;
 }
 
-.queue-dialog p {
+.confirmation-dialog p {
   overflow-wrap: anywhere;
   color: var(--card-muted);
 }
 
-.queue-dialog form > div {
+.confirmation-dialog form > div {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.queue-dialog button {
+.confirmation-dialog button {
   min-width: 76px;
   padding: 8px 14px;
 }

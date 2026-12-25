@@ -24,7 +24,17 @@ app.innerHTML = `
     <span role="status">HDRezka временно недоступна. Рулетка работает локально.</span>
     <button type="button" aria-label="Закрыть уведомление">×</button>
   </aside>
-  <dialog class="queue-dialog" aria-labelledby="queue-question" aria-describedby="queue-title">
+  <dialog class="confirmation-dialog" id="delete-dialog" aria-labelledby="delete-question" aria-describedby="delete-title">
+    <form method="dialog">
+      <h2 id="delete-question">Удалить из коллекции?</h2>
+      <p id="delete-title"></p>
+      <div>
+        <button class="card-action-btn card-action-btn--danger" value="delete">Удалить</button>
+        <button class="card-action-btn" value="cancel" autofocus>Отмена</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="confirmation-dialog queue-dialog" aria-labelledby="queue-question" aria-describedby="queue-title">
     <form method="dialog">
       <h2 id="queue-question">Добавить следующий фильм из очереди?</h2>
       <p id="queue-title"></p>
@@ -131,6 +141,15 @@ function offerNextItem(): void {
   dialog.showModal();
 }
 
+const deleteDialog = app.querySelector<HTMLDialogElement>("#delete-dialog")!;
+deleteDialog.addEventListener("click", event => {
+  if (event.target !== deleteDialog) return;
+  const { left, right, top, bottom } = deleteDialog.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+    deleteDialog.close("cancel");
+  }
+});
+
 const resultCard = createResultCard({
   container: resultPanel,
   getHdrezkaDomain: () => settingsPanel.getSettings().hdrezkaDomain,
@@ -139,9 +158,17 @@ const resultCard = createResultCard({
     collectionEditor.setItems(updated);
   },
   onDelete: (id) => {
-    if (id !== selectedItemId()) return;
-    collectionEditor.setItems(deleteItem(collectionEditor.getItems(), id));
-    offerNextItem();
+    const item = collectionEditor.getItems().find(entry => entry.id === id);
+    if (!item || id !== selectedItemId() || deleteDialog.open) return;
+    deleteDialog.querySelector("#delete-title")!.textContent = item.title;
+    // Escape closes a native dialog without changing its previous returnValue.
+    deleteDialog.returnValue = "cancel";
+    deleteDialog.addEventListener("close", () => {
+      if (deleteDialog.returnValue !== "delete" || id !== selectedItemId()) return;
+      collectionEditor.setItems(deleteItem(collectionEditor.getItems(), id));
+      offerNextItem();
+    }, { once: true });
+    deleteDialog.showModal();
   },
 });
 

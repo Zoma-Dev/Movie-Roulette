@@ -16,7 +16,14 @@ class ElementStub extends EventTarget {
   value = "";
   textContent = "";
   returnValue = "";
-  showModal = vi.fn();
+  open = false;
+  showModal = vi.fn(() => { this.open = true; });
+  close(value = this.returnValue) {
+    this.returnValue = value;
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  }
+  getBoundingClientRect() { return { left: 100, right: 500, top: 100, bottom: 300 }; }
   focus() {}
   setSelectionRange() {}
   setRangeText(value: string, start: number, end: number) {
@@ -47,7 +54,7 @@ async function mount(stale = false, initial?: CollectionItem[]) {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ status: "not_found" })));
   for (const selector of [
-    ".queue-dialog", "#queue-title", "#card-toggle-exclude", "#app", ".source-notice", "button", "#collection-panel", "#collection-textarea",
+    "#delete-dialog", "#delete-title", ".queue-dialog", "#queue-title", "#card-toggle-exclude", "#app", ".source-notice", "button", "#collection-panel", "#collection-textarea",
     "#collection-stats", "#settings-panel", "#result-panel", "#card-delete",
     "#wheel-panel", "#wheel-svg", "#wheel-defs", "#wheel-rotor", "#spin-btn",
   ]) nodes.set(selector, new ElementStub());
@@ -55,7 +62,7 @@ async function mount(stale = false, initial?: CollectionItem[]) {
   let finish!: FrameRequestCallback;
   vi.stubGlobal("document", { querySelector: node, createElementNS: () => new ElementStub() });
   vi.stubGlobal("window", {
-    addEventListener: vi.fn(), localStorage: storage, confirm: () => true,
+    addEventListener: vi.fn(), localStorage: storage,
     requestAnimationFrame: (frame: FrameRequestCallback) => { finish = frame; return 1; },
   });
   const a = item("Dune"), b = item("Matrix"), excluded = item("Alien", true);
@@ -98,7 +105,7 @@ it.each(["textarea", "delete button", "stale snapshot"])("removes all stale slot
       editor.value = " \nMatrix\n\n!Alien\n!  ";
       editor.dispatchEvent(new Event("input"));
     } else {
-      node("#card-delete").dispatchEvent(new Event("click"));
+      confirmDeletion();
       expect(editor.value).toBe("Matrix\n!Alien");
     }
     await vi.advanceTimersByTimeAsync(500);
@@ -261,10 +268,15 @@ it("updates a manually selected non-winner without changing the original winner"
   expect(node("#result-panel").innerHTML).toContain(winner.title === "A" ? "1999" : "2024");
 });
 
+function confirmDeletion() {
+  node("#card-delete").dispatchEvent(new Event("click"));
+  expect(node("#delete-dialog").open).toBe(true);
+  node("#delete-dialog").close("delete");
+}
+
 function answer(value: string) {
   const dialog = node(".queue-dialog");
-  dialog.returnValue = value;
-  dialog.dispatchEvent(new Event("close"));
+  dialog.close(value);
 }
 
 const queued = (id: string, excluded = false): CollectionItem => ({
@@ -280,7 +292,7 @@ it.each(["winner", "manual", "excluded"])("offers exactly once for a deleted %s"
   }
   if (mode === "excluded") node("#card-toggle-exclude").dispatchEvent(new Event("click"));
   expect(dialog.showModal).not.toHaveBeenCalled();
-  node("#card-delete").dispatchEvent(new Event("click"));
+  confirmDeletion();
   expect(dialog.showModal).toHaveBeenCalledOnce();
   expect(node("#queue-title").textContent).toBe("Next");
   const remaining = mode === "manual" ? "Dune" : "Matrix";
@@ -304,11 +316,11 @@ it.each(["winner", "manual", "excluded"])("offers exactly once for a deleted %s"
 
 it("declining keeps the same head for the next deletion", async () => {
   await mount(false, [item("Dune"), item("Matrix"), queued("a"), queued("b")]);
-  node("#card-delete").dispatchEvent(new Event("click"));
+  confirmDeletion();
   answer("no");
   expect(loadCollection()).toEqual([item("Matrix"), queued("a"), queued("b")]);
   node("#wheel-rotor").children.at(-1)!.children[0]!.dispatchEvent(new Event("click"));
-  node("#card-delete").dispatchEvent(new Event("click"));
+  confirmDeletion();
   expect(node(".queue-dialog").showModal).toHaveBeenCalledTimes(2);
   answer("yes");
   expect(loadCollection()).toEqual([{ ...queued("a"), queued: false }, queued("b")]);
@@ -316,7 +328,7 @@ it("declining keeps the same head for the next deletion", async () => {
 
 it.each([[], [queued("skip", true)]])("does not offer an unavailable queue %#", async (...entries) => {
   await mount(false, [item("Dune"), item("Matrix"), ...entries]);
-  node("#card-delete").dispatchEvent(new Event("click"));
+  confirmDeletion();
   expect(node(".queue-dialog").showModal).not.toHaveBeenCalled();
 });
 
@@ -339,7 +351,7 @@ it("prefetches queued metadata and keeps the response when promoted mid-request"
   const id = loadCollection()[2]!.id;
   await vi.advanceTimersByTimeAsync(500);
   expect(String(vi.mocked(fetch).mock.calls[0]![0])).toContain("title=New&");
-  node("#card-delete").dispatchEvent(new Event("click"));
+  confirmDeletion();
   answer("yes");
   expect(node("#collection-textarea").value).toBe("Matrix\n\nNew\n");
   resolve(Response.json({ status: "found", metadata }));
@@ -356,7 +368,7 @@ it("allows promoting a queued item after a failed lookup and restores it without
   await vi.advanceTimersByTimeAsync(500);
   const next = loadCollection()[2]!;
   expect(next).toMatchObject({ queued: true, metadataStatus: "error" });
-  node("#card-delete").dispatchEvent(new Event("click"));
+  confirmDeletion();
   answer("yes");
   await vi.advanceTimersByTimeAsync(500);
   expect(loadCollection()[1]).toEqual({ ...next, queued: false });
@@ -376,4 +388,34 @@ it("cancels a queued lookup on deletion and never offers another title from text
   expect(pending[1]!.signal!.aborted).toBe(true);
   expect(loadCollection().map(i => i.id)).toEqual(["Matrix", "saved"]);
   expect(node(".queue-dialog").showModal).not.toHaveBeenCalled();
+});
+
+it.each(["button", "Escape", "backdrop"])("cancels deletion via %s without offering the queue", async mode => {
+  await mount(false, [item("Dune"), item("Matrix"), queued("a")]);
+  const dialog = node("#delete-dialog");
+  const collection = loadCollection();
+  const spin = loadLastCompletedSpin();
+  dialog.returnValue = "delete";
+  node("#card-delete").dispatchEvent(new Event("click"));
+  expect(dialog.open).toBe(true);
+  expect(node("#delete-title").textContent).toBe("Dune");
+  expect(loadCollection()).toEqual(collection);
+  if (mode === "button") dialog.close("cancel");
+  if (mode === "Escape") {
+    dialog.dispatchEvent(new Event("cancel"));
+    dialog.close();
+  }
+  if (mode === "backdrop") {
+    dialog.dispatchEvent(Object.assign(new Event("click"), { clientX: 110, clientY: 110 }));
+    expect(dialog.open).toBe(true);
+    dialog.dispatchEvent(Object.assign(new Event("click"), { clientX: 90, clientY: 110 }));
+  }
+  expect(dialog.open).toBe(false);
+  expect(loadCollection()).toEqual(collection);
+  expect(loadLastCompletedSpin()).toEqual(spin);
+  expect(node("#result-panel").innerHTML).toContain("Dune");
+  expect(node(".queue-dialog").showModal).not.toHaveBeenCalled();
+  confirmDeletion();
+  expect(loadCollection()).toEqual([item("Matrix"), queued("a")]);
+  expect(node(".queue-dialog").showModal).toHaveBeenCalledOnce();
 });
