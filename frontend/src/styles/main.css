@@ -152,7 +152,7 @@ body {
 }
 
 .wheel-label {
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.95));
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
   user-select: none;
 }
 
@@ -278,8 +278,9 @@ body {
 
 .result-poster {
   width: 100%;
+  max-height: min(360px, 40vh);
   display: block;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .result-title {

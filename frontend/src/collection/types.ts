@@ -27,7 +27,7 @@ export interface CollectionItem {
   title: string;
   excluded: boolean;
   metadataStatus: MetadataStatus;
-  metadata: ItemMetadata | null;
+  metadata?: ItemMetadata | null;
 }
 
 export interface ParsedLine {

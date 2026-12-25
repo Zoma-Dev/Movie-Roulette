@@ -2,6 +2,9 @@ import type { CollectionItem } from "../collection";
 import { posterUrl } from "../metadata/collectionMetadata";
 
 const DEFAULT_HDREZKA_DOMAIN = "rezka.ag";
+const MEDIA_LABELS: Record<string, string> = {
+  film: "Фильм", series: "Сериал", cartoon: "Мультфильм", anime: "Аниме",
+};
 
 export interface ResultCardOptions {
   container: HTMLElement;
@@ -60,7 +63,7 @@ export function createResultCard(options: ResultCardOptions): ResultCardHandle {
       metaChips.push(`<span class="result-chip">${escapeHtml(String(meta.year))}</span>`);
     }
     if (meta?.mediaType) {
-      metaChips.push(`<span class="result-chip">${escapeHtml(meta.mediaType)}</span>`);
+      metaChips.push(`<span class="result-chip">${escapeHtml(MEDIA_LABELS[meta.mediaType] ?? meta.mediaType)}</span>`);
     }
 
     const ratingBadges: string[] = [];

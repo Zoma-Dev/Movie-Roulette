@@ -85,7 +85,7 @@ const queue = createMetadataQueue({
     if (lastCompletedSpin?.segments.some(segment => segment.item.id === id)) {
       lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, [item]);
       saveLastCompletedSpin(lastCompletedSpin);
-      if (!wheelView.isSpinning() && item.metadata?.posterPath) {
+      if (!wheelView.isSpinning()) {
         wheelView.renderCompletedState(lastCompletedSpin);
       }
     }
@@ -142,13 +142,19 @@ const collectionEditor = createCollectionEditor({
 
     const nextTitles = new Map(items.map(item => [item.id, item.title]));
     const removedIds = [...previousTitles.keys()].filter(id => !nextTitles.has(id));
+    const renamed = items.filter(item => previousTitles.has(item.id) && previousTitles.get(item.id) !== item.title);
     for (const id of removedIds) queue.cancel(id);
+    for (const item of renamed) queue.cancel(item.id);
     scheduleMissingMetadata(items, "edit");
     previousTitles = nextTitles;
     saveCollection(items.map(persistentItem));
-    if (lastCompletedSpin && removedIds.length > 0) {
+    if (lastCompletedSpin && (removedIds.length > 0 || renamed.length > 0)) {
       for (const id of removedIds) {
         lastCompletedSpin = stripDeletedItemMetadata(lastCompletedSpin, id);
+      }
+      if (renamed.length > 0) {
+        lastCompletedSpin = syncSpinMetadata(lastCompletedSpin, renamed);
+        if (!wheelView.isSpinning()) wheelView.renderCompletedState(lastCompletedSpin);
       }
       saveLastCompletedSpin(lastCompletedSpin);
     }

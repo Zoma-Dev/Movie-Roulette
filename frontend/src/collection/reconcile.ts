@@ -90,24 +90,35 @@ export function reconcileCollection(
     }
   }
 
-  // Сборка итогового массива
+  // Между совпавшими строками оставшиеся пары — правки названий.
+  // Уже сопоставленные перемещения не расходуют ID в этих промежутках.
+  let prevStart = 0;
+  let nextStart = 0;
+  for (const [prevEnd, nextEnd] of [...lcsMatches, [prevItems.length, parsedLines.length] as const]) {
+    let prev = prevStart;
+    for (let next = nextStart; next < nextEnd; next++) {
+      if (matchedPrevByNext.has(next)) continue;
+      while (prev < prevEnd && usedPrevIndices.has(prev)) prev++;
+      if (prev === prevEnd) break;
+      matchedPrevByNext.set(next, prev++);
+    }
+    prevStart = prevEnd + 1;
+    nextStart = nextEnd + 1;
+  }
+
   return parsedLines.map((line, nextIdx) => {
     const matchedPrevIdx = matchedPrevByNext.get(nextIdx);
-    if (matchedPrevIdx !== undefined) {
-      const prevItem = prevItems[matchedPrevIdx]!;
-      return {
-        ...prevItem,
-        title: line.title,
-        excluded: line.excluded,
-      };
+    const prevItem = matchedPrevIdx === undefined ? undefined : prevItems[matchedPrevIdx];
+    if (prevItem?.title === line.title) {
+      return { ...prevItem, excluded: line.excluded };
     }
 
     return {
-      id: generateId(),
+      id: prevItem?.id ?? generateId(),
       title: line.title,
       excluded: line.excluded,
       metadataStatus: "idle",
-      metadata: null,
+      metadata: undefined,
     };
   });
 }

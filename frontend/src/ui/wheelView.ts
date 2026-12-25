@@ -4,6 +4,7 @@ import {
   buildWheelSegments,
   DEFAULT_WHEEL_SETTINGS,
   getAngleAtElapsedMs,
+  normalizeAngle,
   planSpin,
   type CompletedSpinState,
   type SpinPlan,
@@ -92,6 +93,21 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   let spinning = false;
   let currentAngle = 0;
   let rafId: number | null = null;
+  const labels: { node: SVGTextElement; angle: number; flipped?: boolean }[] = [];
+
+  function orientLabels(): void {
+    for (const label of labels) {
+      const screenAngle = normalizeAngle(label.angle + currentAngle);
+      const flipped = screenAngle > 90 && screenAngle < 270;
+      if (flipped === label.flipped) continue;
+      label.flipped = flipped;
+      const direction = flipped ? -1 : 1;
+      label.node.setAttribute("x", String(CENTER + direction * (RADIUS - 16)));
+      label.node.setAttribute("text-anchor", flipped ? "start" : "end");
+      const angle = label.angle + (flipped ? 180 : 0);
+      label.node.setAttribute("transform", `rotate(${angle} ${CENTER} ${CENTER})`);
+    }
+  }
 
   container.innerHTML = `
     <div class="wheel-wrapper">
@@ -125,6 +141,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
 
   function setRotorAngle(angleDeg: number): void {
     currentAngle = angleDeg;
+    orientLabels();
     svgRoot!.style.transform = `rotate(${angleDeg.toFixed(4)}deg)`;
   }
 
@@ -145,6 +162,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
   }
 
   function renderSegments(segments: readonly WheelSegment[], highlightIndex: number | null = null): void {
+    labels.length = 0;
     defsEl!.innerHTML = "";
     rotorEl!.innerHTML = "";
 
@@ -185,7 +203,7 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
         });
         image.addEventListener("error", () => layer.remove(), { once: true });
         image.setAttribute("href", posterUrl(posterPath, options.getHdrezkaDomain()));
-        layer.append(image, svgEl("path", { d: pathD, fill: "rgba(0, 0, 0, 0.48)" }));
+        layer.append(image, svgEl("path", { d: pathD, fill: "rgba(0, 0, 0, 0.62)" }));
         group.appendChild(layer);
       }
 
@@ -205,18 +223,17 @@ export function createWheelView(options: WheelViewOptions): WheelViewHandle {
       const textAngle = midDeg - 90;
       const label = svgEl("text", {
         class: "wheel-label",
-        x: CENTER + RADIUS - 16,
         y: CENTER,
         fill: "#ffffff",
         "font-size": fontSize,
         "font-weight": 600,
-        "text-anchor": "end",
         "dominant-baseline": "central",
-        transform: `rotate(${textAngle.toFixed(2)} ${CENTER} ${CENTER})`,
       });
       label.textContent = truncateTitle(segment.item.title, count);
+      labels.push({ node: label, angle: textAngle });
       rotorEl!.appendChild(label);
     });
+    orientLabels();
 
     // Подсветка победителя поверх всех границ
     if (highlightIndex !== null && highlightIndex >= 0 && highlightIndex < count) {

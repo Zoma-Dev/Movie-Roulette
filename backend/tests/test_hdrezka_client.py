@@ -17,6 +17,42 @@ def lookup(handler, domain="rezka.ag", title="Интерстеллар"):
     return asyncio.run(run())
 
 
+@pytest.mark.parametrize("title", [
+    "🎞️ Интерстеллар ⏰", "  🎞Интерстеллар️  ",
+])
+def test_clean_title(hdrezka_html, title):
+    queries = []
+
+    def handler(request):
+        queries.append(request.url.params["q"])
+        return httpx.Response(200, text=hdrezka_html["search_empty"])
+
+    assert lookup(handler, title=title).status == "not_found"
+    assert queries == ["Интерстеллар"]
+
+
+@pytest.mark.parametrize("suffix", ["2 сезон", "3 сезон (2024)", "[ТВ-2]", "ТВ-2", "(фильм) [2014]"])
+def test_empty_search_preserves_season_and_brackets_without_fallback(hdrezka_html, suffix):
+    queries = []
+
+    def handler(request):
+        assert request.url.path == "/search/"
+        queries.append(request.url.params["q"])
+        return httpx.Response(200, text=hdrezka_html["search_empty"])
+
+    result = lookup(handler, title=f"🎞️ Тетрадь  смерти   {suffix} ⏰")
+    assert queries == [f"Тетрадь смерти {suffix}"]
+    assert result.status == "not_found"
+
+
+def test_no_fallback_on_blocked_search():
+    def handler(request):
+        assert request.url.params["q"] == "Во все тяжкие 2 сезон"
+        return httpx.Response(403)
+
+    assert lookup(handler, title="⏰ Во  все тяжкие 2 сезон").status == "error"
+
+
 def test_complete_lookup_with_custom_mirror(hdrezka_html):
     paths = []
 

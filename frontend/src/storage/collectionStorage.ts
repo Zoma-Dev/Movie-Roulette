@@ -28,7 +28,8 @@ export function isValidCollectionItem(value: unknown): value is CollectionItem {
     typeof item["excluded"] === "boolean" &&
     typeof item["metadataStatus"] === "string" &&
     VALID_STATUSES.has(item["metadataStatus"]) &&
-    (item["metadata"] === null || typeof item["metadata"] === "object")
+    (typeof item["metadata"] === "object" ||
+      (item["metadataStatus"] === "idle" && item["metadata"] === undefined))
   );
 }
 

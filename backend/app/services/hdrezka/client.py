@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import re
 import socket
+import unicodedata
 
 import httpx
 
@@ -10,6 +11,14 @@ from .parser import InvalidItemPage, is_cloudflare_challenge, parse_item_page, p
 
 _TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def _clean_title(title: str) -> str:
+    text = "".join(
+        " " if unicodedata.category(char) == "So" or "\U0001F3FB" <= char <= "\U0001F3FF" else char
+        for char in title if char not in "\ufe0e\ufe0f\u200d\u20e3"
+    )
+    return " ".join(text.split())
 
 
 def _valid_hostname(domain: str) -> bool:
@@ -80,13 +89,14 @@ class HdrezkaClient:
         domain = domain.lower()
         if not _valid_hostname(domain):
             return LookupResult(status="error", error="invalid_domain")
-        if not title.strip():
+        title = _clean_title(title)
+        if not title:
             return LookupResult(status="error", error="empty_title")
 
         if self._client is not None:
-            return await self._lookup(self._client, title.strip(), domain)
+            return await self._lookup(self._client, title, domain)
         async with httpx.AsyncClient(transport=_PublicTransport()) as client:
-            return await self._lookup(client, title.strip(), domain)
+            return await self._lookup(client, title, domain)
 
     @staticmethod
     async def _lookup(client: httpx.AsyncClient, title: str, domain: str) -> LookupResult:

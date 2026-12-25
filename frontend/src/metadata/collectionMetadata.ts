@@ -14,8 +14,8 @@ export function prepareMetadata(
   const missing: CollectionItem[] = [];
   for (const item of items) {
     const previous = previousTitles?.get(item.id);
-    if (previous !== undefined && previous !== item.title) {
-      item.metadata = null;
+    if (previousTitles && previous !== item.title) {
+      item.metadata = undefined;
       item.metadataStatus = "idle";
     }
     if (!item.metadataStatus || (item.metadataStatus === "loading" && (!previousTitles || domainChanged))
@@ -51,7 +51,7 @@ export function syncSpinMetadata(
     const current = byId.get(snapshot.id);
     if (!current) return snapshot;
     return persistentItem({
-      ...snapshot, metadataStatus: current.metadataStatus, metadata: current.metadata,
+      ...snapshot, title: current.title, metadataStatus: current.metadataStatus, metadata: current.metadata,
     });
   }
   return {
